@@ -43,7 +43,11 @@ local gui
 
 local function bind(signal, fn)
     local ok, c = pcall(function() return signal:Connect(fn) end)
-    if ok and c then conns[#conns + 1] = c end
+    if ok and c then
+        conns[#conns + 1] = c
+        return c
+    end
+    return nil
 end
 
 local function roleOf(p)
@@ -53,10 +57,12 @@ local function roleOf(p)
     local bag = p:FindFirstChildOfClass("Backpack")
     if bag then boxes[#boxes + 1] = bag end
     for _, box in ipairs(boxes) do
-        for _, item in ipairs(box:GetChildren()) do
-            local n = item.Name
-            if n == "Knife" then return "MURDERER" end
-            if n == "Gun" or n == "Revolver" then role = "SHERIFF" end
+        for _, item in ipairs(box:GetDescendants()) do
+            if item:IsA("Tool") then
+                local n = item.Name:lower()
+                if n:find("knife") then return "MURDERER" end
+                if n:find("gun") or n:find("revolver") or n:find("pistol") then role = "SHERIFF" end
+            end
         end
     end
     return role
@@ -79,8 +85,6 @@ local function apply(p)
     if p == LP then return end
     local char = p.Character
     if not char or not char.Parent then return end
-    local head = char:FindFirstChild("Head")
-    if not head then return end
     tracked[p] = char
     local color = COLOR[roleOf(p)]
 
@@ -101,8 +105,9 @@ local function apply(p)
         aura:Destroy()
     end
 
-    local tag = head:FindFirstChild(TAG)
-    if state.names then
+    local head = char:FindFirstChild("Head")
+    local tag = head and head:FindFirstChild(TAG)
+    if state.names and head then
         if not tag then
             tag = Instance.new("BillboardGui")
             tag.Name = TAG
@@ -312,6 +317,7 @@ local function buildMenu()
     frame.BackgroundColor3 = THEME.BG
     frame.BorderSizePixel = 0
     frame.Active = true
+    frame.ClipsDescendants = true
     frame.Parent = gui
     corner(frame, 12)
     stroke(frame, THEME.ACCENT)
@@ -429,6 +435,11 @@ local function buildMenu()
         minimized = not minimized
         frame.Size = minimized and UDim2.fromOffset(250, 38) or UDim2.fromOffset(250, 214)
         minBtn.Text = minimized and "+" or "–"
+        for _, name in ipairs({"Row1", "Row2", "Row3", "Unload"}) do
+            local child = frame:FindFirstChild(name)
+            if child then child.Visible = not minimized end
+        end
+        frame.ClipsDescendants = true
     end)
 
     local dragging = false
@@ -486,17 +497,25 @@ task.spawn(function()
 end)
 
 local fpsLabel = buildMenu()
-
-local frames, elapsed = 0, 0
-bind(RunService.RenderStepped, function(dt)
-    frames = frames + 1
-    elapsed = elapsed + dt
-    if elapsed >= 1 then
-        if fpsLabel and fpsLabel.Parent then
-            fpsLabel.Text = tostring(math.floor(frames / elapsed + 0.5)) .. " FPS"
+do
+    local frames, elapsed = 0, 0
+    local function bump(dt)
+        frames = frames + 1
+        elapsed = elapsed + (dt or 0)
+        if elapsed >= 1 then
+            if fpsLabel and fpsLabel.Parent then
+                fpsLabel.Text = tostring(math.floor(frames / elapsed + 0.5)) .. " FPS"
+            end
+            frames, elapsed = 0, 0
         end
-        frames, elapsed = 0, 0
     end
-end)
+    local renderConn = bind(RunService.RenderStepped, bump)
+    task.delay(2, function()
+        if alive and elapsed == 0 and renderConn then
+            pcall(function() renderConn:Disconnect() end)
+            bind(RunService.Heartbeat, bump)
+        end
+    end)
+end
 
 print("[NEWTJ] WAR FPS Optimizer + Menu loaded. Stop: getgenv().NEWTJ_AURA_STOP()")
