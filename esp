@@ -1,6 +1,14 @@
--- NEWTJ MM2 | AURA + NAME ONLY
--- Aura (Highlight) = role color, Name above head = white text + black outline.
+-- NEWTJ WAR | FPS OPTIMIZER + NEW MENU
+-- ESP: Aura (role color) + Name above head.
+-- FPS Boost: shadows/particles/trails/post-effects off, low quality (restorable).
+-- New menu: draggable panel with toggles, live FPS counter, minimize, unload.
+
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+
 local LP = Players.LocalPlayer
 if not LP then return end
 
@@ -13,11 +21,25 @@ local COLOR = {
     INNOCENT = Color3.fromRGB(85, 225, 125)
 }
 
+local THEME = {
+    BG = Color3.fromRGB(17, 19, 24),
+    ROW = Color3.fromRGB(28, 31, 40),
+    ACCENT = Color3.fromRGB(88, 101, 242),
+    ON = Color3.fromRGB(85, 225, 125),
+    OFF = Color3.fromRGB(55, 58, 66),
+    DANGER = Color3.fromRGB(200, 60, 60),
+    TEXT = Color3.fromRGB(235, 238, 245),
+    SUB = Color3.fromRGB(140, 145, 160)
+}
+
+local state = { aura = true, names = true, fps = false }
+
 local env = (type(getgenv) == "function" and getgenv()) or _G
 if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 
 local alive, conns = true, {}
 local hooked, tracked = {}, {}
+local gui
 
 local function bind(signal, fn)
     local ok, c = pcall(function() return signal:Connect(fn) end)
@@ -63,42 +85,50 @@ local function apply(p)
     local color = COLOR[roleOf(p)]
 
     local aura = char:FindFirstChild(AURA)
-    if not aura then
-        aura = Instance.new("Highlight")
-        aura.Name = AURA
-        aura.Adornee = char
-        aura.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        aura.FillTransparency = 0.55
-        aura.OutlineTransparency = 0
-        aura.Parent = char
+    if state.aura then
+        if not aura then
+            aura = Instance.new("Highlight")
+            aura.Name = AURA
+            aura.Adornee = char
+            aura.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            aura.FillTransparency = 0.55
+            aura.OutlineTransparency = 0
+            aura.Parent = char
+        end
+        aura.FillColor = color
+        aura.OutlineColor = color
+    elseif aura then
+        aura:Destroy()
     end
-    aura.FillColor = color
-    aura.OutlineColor = color
 
     local tag = head:FindFirstChild(TAG)
-    if not tag then
-        tag = Instance.new("BillboardGui")
-        tag.Name = TAG
-        tag.Adornee = head
-        tag.AlwaysOnTop = true
-        tag.LightInfluence = 0
-        tag.MaxDistance = 0
-        tag.Size = UDim2.fromOffset(220, 26)
-        tag.StudsOffset = Vector3.new(0, 3.2, 0)
-        tag.Parent = head
-        local txt = Instance.new("TextLabel")
-        txt.Name = "Text"
-        txt.BackgroundTransparency = 1
-        txt.Size = UDim2.fromScale(1, 1)
-        txt.Font = Enum.Font.GothamBold
-        txt.TextSize = 15
-        txt.TextColor3 = Color3.new(1, 1, 1)
-        txt.TextStrokeColor3 = Color3.new(0, 0, 0)
-        txt.TextStrokeTransparency = 0
-        txt.Parent = tag
+    if state.names then
+        if not tag then
+            tag = Instance.new("BillboardGui")
+            tag.Name = TAG
+            tag.Adornee = head
+            tag.AlwaysOnTop = true
+            tag.LightInfluence = 0
+            tag.MaxDistance = 0
+            tag.Size = UDim2.fromOffset(220, 26)
+            tag.StudsOffset = Vector3.new(0, 3.2, 0)
+            tag.Parent = head
+            local txt = Instance.new("TextLabel")
+            txt.Name = "Text"
+            txt.BackgroundTransparency = 1
+            txt.Size = UDim2.fromScale(1, 1)
+            txt.Font = Enum.Font.GothamBold
+            txt.TextSize = 15
+            txt.TextColor3 = Color3.new(1, 1, 1)
+            txt.TextStrokeColor3 = Color3.new(0, 0, 0)
+            txt.TextStrokeTransparency = 0
+            txt.Parent = tag
+        end
+        local txt = tag:FindFirstChild("Text")
+        if txt then txt.Text = p.Name end
+    elseif tag then
+        tag:Destroy()
     end
-    local txt = tag:FindFirstChild("Text")
-    if txt then txt.Text = p.Name end
 end
 
 local function hook(p)
@@ -140,14 +170,305 @@ local function refresh()
     cleanup()
 end
 
+-- ============ FPS OPTIMIZER ============
+local FX_CLASSES = {
+    ParticleEmitter = true, Fire = true, Smoke = true, Sparkles = true,
+    Trail = true, Beam = true, Explosion = true
+}
+local POST_CLASSES = {
+    BloomEffect = true, BlurEffect = true, ColorCorrectionEffect = true,
+    SunRaysEffect = true, DepthOfFieldEffect = true
+}
+
+local fpsRestore = {}
+local fpsConn = nil
+local oldQuality = nil
+
+local function saveProp(obj, prop)
+    if fpsRestore[obj] == nil then
+        local ok, v = pcall(function() return obj[prop] end)
+        if ok then fpsRestore[obj] = { prop = prop, value = v } end
+    end
+end
+
+local function soften(inst)
+    if FX_CLASSES[inst.ClassName] or POST_CLASSES[inst.ClassName] then
+        saveProp(inst, "Enabled")
+        pcall(function() inst.Enabled = false end)
+    end
+end
+
+local function fpsEnable()
+    saveProp(Lighting, "GlobalShadows")
+    pcall(function() Lighting.GlobalShadows = false end)
+    pcall(function() Lighting.Technology = Enum.Technology.Compatibility end)
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        saveProp(terrain, "Decoration")
+        pcall(function() terrain.Decoration = false end)
+        saveProp(terrain, "WaterWaveSize")
+        pcall(function() terrain.WaterWaveSize = 0 end)
+        saveProp(terrain, "WaterWaveSpeed")
+        pcall(function() terrain.WaterWaveSpeed = 0 end)
+        saveProp(terrain, "WaterReflectance")
+        pcall(function() terrain.WaterReflectance = 0 end)
+    end
+    for _, inst in ipairs(Lighting:GetChildren()) do soften(inst) end
+    for _, inst in ipairs(Workspace:GetDescendants()) do soften(inst) end
+    fpsConn = Workspace.DescendantAdded:Connect(soften)
+    pcall(function()
+        oldQuality = settings().Rendering.QualityLevel
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+end
+
+local function fpsDisable()
+    if fpsConn then
+        pcall(function() fpsConn:Disconnect() end)
+        fpsConn = nil
+    end
+    for obj, entry in pairs(fpsRestore) do
+        pcall(function() obj[entry.prop] = entry.value end)
+    end
+    fpsRestore = {}
+    if oldQuality ~= nil then
+        pcall(function() settings().Rendering.QualityLevel = oldQuality end)
+        oldQuality = nil
+    end
+end
+
+-- ============ TOGGLES ============
+local function setAura(on)
+    if state.aura == on then return end
+    state.aura = on
+    if not on then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then
+                local a = p.Character:FindFirstChild(AURA)
+                if a then a:Destroy() end
+            end
+        end
+    end
+    refresh()
+end
+
+local function setNames(on)
+    if state.names == on then return end
+    state.names = on
+    if not on then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then
+                local head = p.Character:FindFirstChild("Head")
+                local t = head and head:FindFirstChild(TAG)
+                if t then t:Destroy() end
+            end
+        end
+    end
+    refresh()
+end
+
+local function setFps(on)
+    if state.fps == on then return end
+    state.fps = on
+    if on then fpsEnable() else fpsDisable() end
+end
+
+-- ============ STOP ============
 env.NEWTJ_AURA_STOP = function()
     alive = false
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+    pcall(fpsDisable)
     for _, p in ipairs(Players:GetPlayers()) do pcall(strip, p.Character) end
     for _, char in pairs(tracked) do pcall(strip, char) end
+    if gui then pcall(function() gui:Destroy() end) end
     hooked, tracked = {}, {}
 end
 
+-- ============ MENU ============
+local function corner(parent, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 10)
+    c.Parent = parent
+end
+
+local function stroke(parent, color)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = 1
+    s.Transparency = 0.4
+    s.Parent = parent
+end
+
+local function buildMenu()
+    gui = Instance.new("ScreenGui")
+    gui.Name = "NEWTJ_Menu"
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 999
+
+    local frame = Instance.new("Frame")
+    frame.Name = "Main"
+    frame.Size = UDim2.fromOffset(250, 214)
+    frame.Position = UDim2.new(0, 20, 0, 20)
+    frame.BackgroundColor3 = THEME.BG
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Parent = gui
+    corner(frame, 12)
+    stroke(frame, THEME.ACCENT)
+
+    local title = Instance.new("TextButton")
+    title.Name = "Title"
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.new(0, 12, 0, 0)
+    title.Size = UDim2.new(1, -80, 0, 38)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 14
+    title.TextColor3 = THEME.TEXT
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Text = "NEWTJ • WAR FPS"
+    title.AutoButtonColor = false
+    title.Parent = frame
+
+    local fpsLabel = Instance.new("TextLabel")
+    fpsLabel.Name = "FPS"
+    fpsLabel.BackgroundTransparency = 1
+    fpsLabel.Position = UDim2.new(1, -74, 0, 0)
+    fpsLabel.Size = UDim2.fromOffset(50, 38)
+    fpsLabel.Font = Enum.Font.Gotham
+    fpsLabel.TextSize = 12
+    fpsLabel.TextColor3 = THEME.SUB
+    fpsLabel.TextXAlignment = Enum.TextXAlignment.Right
+    fpsLabel.Text = "... FPS"
+    fpsLabel.Parent = frame
+
+    local minBtn = Instance.new("TextButton")
+    minBtn.Name = "Minimize"
+    minBtn.Size = UDim2.fromOffset(22, 22)
+    minBtn.Position = UDim2.new(1, -8, 0, 8)
+    minBtn.BackgroundColor3 = THEME.ROW
+    minBtn.Font = Enum.Font.GothamBold
+    minBtn.TextSize = 12
+    minBtn.TextColor3 = THEME.TEXT
+    minBtn.Text = "–"
+    minBtn.Parent = frame
+    corner(minBtn, 6)
+
+    local rows = {
+        { label = "Aura ESP", get = function() return state.aura end, set = setAura },
+        { label = "Name Tags", get = function() return state.names end, set = setNames },
+        { label = "FPS Boost", get = function() return state.fps end, set = setFps }
+    }
+
+    for i, row in ipairs(rows) do
+        local btn = Instance.new("TextButton")
+        btn.Name = "Row" .. i
+        btn.Size = UDim2.new(1, -20, 0, 34)
+        btn.Position = UDim2.new(0, 10, 0, 46 + (i - 1) * 42)
+        btn.BackgroundColor3 = THEME.ROW
+        btn.BorderSizePixel = 0
+        btn.Text = ""
+        btn.AutoButtonColor = true
+        btn.Parent = frame
+        corner(btn, 8)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.BackgroundTransparency = 1
+        lbl.Position = UDim2.new(0, 10, 0, 0)
+        lbl.Size = UDim2.new(1, -70, 1, 0)
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextSize = 13
+        lbl.TextColor3 = THEME.TEXT
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Text = row.label
+        lbl.Parent = btn
+
+        local pill = Instance.new("TextLabel")
+        pill.Name = "Pill"
+        pill.Size = UDim2.fromOffset(38, 20)
+        pill.Position = UDim2.new(1, -48, 0.5, -10)
+        pill.BackgroundColor3 = THEME.OFF
+        pill.Font = Enum.Font.GothamBold
+        pill.TextSize = 11
+        pill.TextColor3 = THEME.TEXT
+        pill.Text = "OFF"
+        pill.Parent = btn
+        corner(pill, 10)
+
+        local function paint()
+            local on = row.get()
+            pill.Text = on and "ON" or "OFF"
+            pill.BackgroundColor3 = on and THEME.ON or THEME.OFF
+            pill.TextColor3 = on and Color3.fromRGB(12, 30, 18) or THEME.TEXT
+        end
+
+        btn.MouseButton1Click:Connect(function()
+            pcall(row.set, not row.get())
+            paint()
+        end)
+        paint()
+    end
+
+    local unloadBtn = Instance.new("TextButton")
+    unloadBtn.Name = "Unload"
+    unloadBtn.Size = UDim2.new(1, -20, 0, 32)
+    unloadBtn.Position = UDim2.new(0, 10, 0, 172)
+    unloadBtn.BackgroundColor3 = THEME.DANGER
+    unloadBtn.BorderSizePixel = 0
+    unloadBtn.Font = Enum.Font.GothamBold
+    unloadBtn.TextSize = 13
+    unloadBtn.TextColor3 = Color3.new(1, 1, 1)
+    unloadBtn.Text = "UNLOAD SCRIPT"
+    unloadBtn.Parent = frame
+    corner(unloadBtn, 8)
+    unloadBtn.MouseButton1Click:Connect(function()
+        pcall(env.NEWTJ_AURA_STOP)
+    end)
+
+    local minimized = false
+    minBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        frame.Size = minimized and UDim2.fromOffset(250, 38) or UDim2.fromOffset(250, 214)
+        minBtn.Text = minimized and "+" or "–"
+    end)
+
+    local dragging = false
+    local dragInput, dragStart, startPos
+    title.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    title.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    bind(UserInputService.InputChanged, function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    local ok = pcall(function() gui.Parent = game:GetService("CoreGui") end)
+    if not ok or not gui.Parent then
+        gui.Parent = LP:WaitForChild("PlayerGui")
+    end
+
+    return fpsLabel
+end
+
+-- ============ START ============
 bind(Players.PlayerAdded, function(p) pcall(hook, p) end)
 bind(Players.PlayerRemoving, function(p)
     pcall(strip, p.Character)
@@ -164,4 +485,18 @@ task.spawn(function()
     end
 end)
 
-print("[NEWTJ] Aura + Name loaded. Stop: getgenv().NEWTJ_AURA_STOP()")
+local fpsLabel = buildMenu()
+
+local frames, elapsed = 0, 0
+bind(RunService.RenderStepped, function(dt)
+    frames = frames + 1
+    elapsed = elapsed + dt
+    if elapsed >= 1 then
+        if fpsLabel and fpsLabel.Parent then
+            fpsLabel.Text = tostring(math.floor(frames / elapsed + 0.5)) .. " FPS"
+        end
+        frames, elapsed = 0, 0
+    end
+end)
+
+print("[NEWTJ] WAR FPS Optimizer + Menu loaded. Stop: getgenv().NEWTJ_AURA_STOP()")
