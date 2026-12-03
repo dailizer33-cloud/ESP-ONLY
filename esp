@@ -1,5 +1,5 @@
 -- NEWTJ | TEAM ESP + MENU
--- Aura = team color (ALLY = blue, ENEMY = orange), Name above head = white text + black outline.
+-- Aura = team color (ALLY = blue, ENEMY = orange), Name above head = team-colored text + black outline.
 -- Menu: draggable window with Aura / Name toggles, minimize and UNLOAD.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
 local Players = game:GetService("Players")
@@ -101,6 +101,8 @@ local function apply(p)
     local char = p.Character
     if not char or not char.Parent then return end
 
+    local color = colorOf(p)
+
     local aura = char:FindFirstChild(AURA)
     if state.aura then
         if not aura then
@@ -112,7 +114,6 @@ local function apply(p)
             aura.OutlineTransparency = 0
             aura.Parent = char
         end
-        local color = colorOf(p)
         aura.FillColor = color
         aura.OutlineColor = color
     elseif aura then
@@ -130,7 +131,7 @@ local function apply(p)
             tag.AlwaysOnTop = true
             tag.LightInfluence = 0
             tag.MaxDistance = math.huge
-            tag.Size = UDim2.fromOffset(220, 26)
+            tag.Size = UDim2.fromOffset(140, 18)
             tag.StudsOffset = Vector3.new(0, 3.2, 0)
             tag.Parent = head
             local txt = Instance.new("TextLabel")
@@ -138,14 +139,17 @@ local function apply(p)
             txt.BackgroundTransparency = 1
             txt.Size = UDim2.fromScale(1, 1)
             txt.Font = Enum.Font.GothamBold
-            txt.TextSize = 15
-            txt.TextColor3 = Color3.new(1, 1, 1)
+            txt.TextSize = 13
+            txt.TextColor3 = color
             txt.TextStrokeColor3 = Color3.new(0, 0, 0)
             txt.TextStrokeTransparency = 0
             txt.Parent = tag
         end
         local txt = tag:FindFirstChild("Text")
-        if txt then txt.Text = p.Name end
+        if txt then
+            txt.Text = p.Name
+            txt.TextColor3 = color
+        end
     elseif tag then
         tag:Destroy()
     end
