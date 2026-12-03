@@ -1,5 +1,5 @@
--- NEWTJ MM2 | AURA + NAME ONLY
--- Aura (Highlight) = role color, Name above head = white text + black outline.
+-- NEWTJ | TEAM ESP: Aura + Name only
+-- Aura = team color (ALLY = blue, ENEMY = orange), Name above head = white text + black outline.
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 if not LP then return end
@@ -7,36 +7,29 @@ if not LP then return end
 local AURA, TAG = "NEWTJ_Aura", "NEWTJ_Name"
 local OLD_AURA, OLD_TAG = "NEWTJ_MM2_Highlight", "NEWTJ_MM2_TeamTag"
 
-local COLOR = {
-    MURDERER = Color3.fromRGB(255, 55, 55),
-    SHERIFF = Color3.fromRGB(60, 145, 255),
-    INNOCENT = Color3.fromRGB(85, 225, 125)
-}
+local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
+local ENEMY_COLOR = Color3.fromRGB(255, 145, 45)
 
 local env = (type(getgenv) == "function" and getgenv()) or _G
 if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 
 local alive, conns = true, {}
+local hooked = {}
 
 local function bind(signal, fn)
     local ok, c = pcall(function() return signal:Connect(fn) end)
-    if ok and c then conns[#conns + 1] = c end
+    if ok and c then
+        conns[#conns + 1] = c
+        return c
+    end
+    return nil
 end
 
-local function roleOf(p)
-    local role = "INNOCENT"
-    local boxes = {}
-    if p.Character then boxes[#boxes + 1] = p.Character end
-    local bag = p:FindFirstChildOfClass("Backpack")
-    if bag then boxes[#boxes + 1] = bag end
-    for _, box in ipairs(boxes) do
-        for _, item in ipairs(box:GetChildren()) do
-            local n = item.Name
-            if n == "Knife" then return "MURDERER" end
-            if n == "Gun" or n == "Revolver" then role = "SHERIFF" end
-        end
+local function colorOf(p)
+    if LP.Team ~= nil and p.Team ~= nil and p.Team == LP.Team then
+        return ALLY_COLOR
     end
-    return role
+    return ENEMY_COLOR
 end
 
 local function strip(char)
@@ -56,9 +49,7 @@ local function apply(p)
     if p == LP then return end
     local char = p.Character
     if not char or not char.Parent then return end
-    local head = char:FindFirstChild("Head")
-    if not head then return end
-    local color = COLOR[roleOf(p)]
+    local color = colorOf(p)
 
     local aura = char:FindFirstChild(AURA)
     if not aura then
@@ -73,6 +64,8 @@ local function apply(p)
     aura.FillColor = color
     aura.OutlineColor = color
 
+    local head = char:FindFirstChild("Head")
+    if not head then return end
     local tag = head:FindFirstChild(TAG)
     if not tag then
         tag = Instance.new("BillboardGui")
@@ -99,16 +92,18 @@ local function apply(p)
     if txt then txt.Text = p.Name end
 end
 
-local function refresh()
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then pcall(apply, p) end
-    end
-end
-
 local function hook(p)
-    if p == LP then return end
-    bind(p.CharacterAdded, function()
-        task.wait(0.4)
+    if p == LP or hooked[p] then return end
+    hooked[p] = true
+    bind(p.CharacterAdded, function(char)
+        for _ = 1, 30 do
+            if not alive then return end
+            if char.Parent and char:FindFirstChild("Head") then break end
+            task.wait(0.1)
+        end
+        if alive then pcall(apply, p) end
+    end)
+    bind(p.CharacterAppearanceLoaded, function()
         if alive then pcall(apply, p) end
     end)
     bind(p.CharacterRemoving, function(c) pcall(strip, c) end)
@@ -116,21 +111,34 @@ local function hook(p)
     pcall(apply, p)
 end
 
+local function refresh()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then pcall(apply, p) end
+    end
+end
+
 env.NEWTJ_AURA_STOP = function()
     alive = false
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     for _, p in ipairs(Players:GetPlayers()) do pcall(strip, p.Character) end
+    hooked = {}
 end
 
 bind(Players.PlayerAdded, function(p) pcall(hook, p) end)
-bind(Players.PlayerRemoving, function(p) pcall(strip, p.Character) end)
+bind(Players.PlayerChangingTeam, function(p)
+    if alive then pcall(apply, p) end
+end)
+bind(Players.PlayerRemoving, function(p)
+    pcall(strip, p.Character)
+    hooked[p] = nil
+end)
 for _, p in ipairs(Players:GetPlayers()) do pcall(hook, p) end
 
 task.spawn(function()
     while alive do
         pcall(refresh)
-        task.wait(0.5)
+        task.wait(0.25)
     end
 end)
 
-print("[NEWTJ] Aura + Name loaded. Stop: getgenv().NEWTJ_AURA_STOP()")
+print("[NEWTJ] Team ESP loaded. Stop: getgenv().NEWTJ_AURA_STOP()")
