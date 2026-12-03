@@ -17,6 +17,7 @@ local env = (type(getgenv) == "function" and getgenv()) or _G
 if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 
 local alive, conns = true, {}
+local hooked, tracked = {}, {}
 
 local function bind(signal, fn)
     local ok, c = pcall(function() return signal:Connect(fn) end)
@@ -58,6 +59,7 @@ local function apply(p)
     if not char or not char.Parent then return end
     local head = char:FindFirstChild("Head")
     if not head then return end
+    tracked[p] = char
     local color = COLOR[roleOf(p)]
 
     local aura = char:FindFirstChild(AURA)
@@ -99,16 +101,18 @@ local function apply(p)
     if txt then txt.Text = p.Name end
 end
 
-local function refresh()
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then pcall(apply, p) end
-    end
-end
-
 local function hook(p)
-    if p == LP then return end
-    bind(p.CharacterAdded, function()
-        task.wait(0.4)
+    if p == LP or hooked[p] then return end
+    hooked[p] = true
+    bind(p.CharacterAdded, function(char)
+        for _ = 1, 30 do
+            if not alive then return end
+            if char.Parent and char:FindFirstChild("Head") then break end
+            task.wait(0.1)
+        end
+        if alive then pcall(apply, p) end
+    end)
+    bind(p.CharacterAppearanceLoaded, function()
         if alive then pcall(apply, p) end
     end)
     bind(p.CharacterRemoving, function(c) pcall(strip, c) end)
@@ -116,20 +120,47 @@ local function hook(p)
     pcall(apply, p)
 end
 
+local function cleanup()
+    for p, char in pairs(tracked) do
+        if not p.Parent then
+            pcall(strip, char)
+            hooked[p] = nil
+            tracked[p] = nil
+        end
+    end
+end
+
+local function refresh()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            hook(p)
+            pcall(apply, p)
+        end
+    end
+    cleanup()
+end
+
 env.NEWTJ_AURA_STOP = function()
     alive = false
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     for _, p in ipairs(Players:GetPlayers()) do pcall(strip, p.Character) end
+    for _, char in pairs(tracked) do pcall(strip, char) end
+    hooked, tracked = {}, {}
 end
 
 bind(Players.PlayerAdded, function(p) pcall(hook, p) end)
-bind(Players.PlayerRemoving, function(p) pcall(strip, p.Character) end)
+bind(Players.PlayerRemoving, function(p)
+    pcall(strip, p.Character)
+    pcall(strip, tracked[p])
+    hooked[p] = nil
+    tracked[p] = nil
+end)
 for _, p in ipairs(Players:GetPlayers()) do pcall(hook, p) end
 
 task.spawn(function()
     while alive do
         pcall(refresh)
-        task.wait(0.5)
+        task.wait(0.25)
     end
 end)
 
