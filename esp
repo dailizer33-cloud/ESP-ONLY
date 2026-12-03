@@ -1,5 +1,7 @@
 -- NEWTJ | TEAM ESP + MENU
 -- Aura = team color (ALLY = blue, ENEMY = orange), Name above head = team-colored text + black outline.
+-- Players whose whole body is hidden by the game (Highlight can't draw on invisible parts)
+-- get a team-colored box on their root part instead. It follows the Aura toggle.
 -- Menu: draggable window with Aura / Name toggles, minimize and UNLOAD.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
 local Players = game:GetService("Players")
@@ -8,7 +10,7 @@ local TweenService = game:GetService("TweenService")
 local LP = Players.LocalPlayer
 if not LP then return end
 
-local AURA, TAG, MENU = "NEWTJ_Aura", "NEWTJ_Name", "NEWTJ_ESP_Menu"
+local AURA, TAG, MENU, BOX = "NEWTJ_Aura", "NEWTJ_Name", "NEWTJ_ESP_Menu", "NEWTJ_Box"
 local OLD_AURA, OLD_TAG = "NEWTJ_MM2_Highlight", "NEWTJ_MM2_TeamTag"
 
 local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
@@ -86,7 +88,7 @@ end
 local function strip(char)
     if not char then return end
     for _, child in ipairs(char:GetChildren()) do
-        if child.Name == AURA or child.Name == OLD_AURA then child:Destroy() end
+        if child.Name == AURA or child.Name == OLD_AURA or child.Name == BOX then child:Destroy() end
     end
     local head = char:FindFirstChild("Head")
     if head then
@@ -94,6 +96,20 @@ local function strip(char)
             if child.Name == TAG or child.Name == OLD_TAG then child:Destroy() end
         end
     end
+end
+
+-- true when every part of the character is (nearly) invisible
+local function isHidden(char)
+    local parts = 0
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            parts = parts + 1
+            if d.Transparency < 0.95 and d.LocalTransparencyModifier < 0.95 then
+                return false
+            end
+        end
+    end
+    return parts > 0
 end
 
 local function apply(p)
@@ -118,6 +134,33 @@ local function apply(p)
         aura.OutlineColor = color
     elseif aura then
         aura:Destroy()
+    end
+
+    -- fallback marker for players the game has made invisible
+    local box = char:FindFirstChild(BOX)
+    if state.aura and isHidden(char) then
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head") or char.PrimaryPart
+        if root then
+            if box and box.Adornee ~= root then
+                box:Destroy()
+                box = nil
+            end
+            if not box then
+                box = Instance.new("BoxHandleAdornment")
+                box.Name = BOX
+                box.Adornee = root
+                box.AlwaysOnTop = true
+                box.ZIndex = 1
+                box.Size = Vector3.new(4, 5.5, 2)
+                box.Transparency = 0.5
+                box.Parent = char
+            end
+            box.Color3 = color
+        elseif box then
+            box:Destroy()
+        end
+    elseif box then
+        box:Destroy()
     end
 
     local head = char:FindFirstChild("Head")
