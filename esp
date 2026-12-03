@@ -106,6 +106,9 @@ local function hook(p)
     bind(p.CharacterAppearanceLoaded, function()
         if alive then pcall(apply, p) end
     end)
+    bind(p:GetPropertyChangedSignal("Team"), function()
+        if alive then pcall(apply, p) end
+    end)
     bind(p.CharacterRemoving, function(c) pcall(strip, c) end)
     pcall(strip, p.Character)
     pcall(apply, p)
@@ -125,9 +128,6 @@ env.NEWTJ_AURA_STOP = function()
 end
 
 bind(Players.PlayerAdded, function(p) pcall(hook, p) end)
-bind(Players.PlayerChangingTeam, function(p)
-    if alive then pcall(apply, p) end
-end)
 bind(Players.PlayerRemoving, function(p)
     pcall(strip, p.Character)
     hooked[p] = nil
