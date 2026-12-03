@@ -73,7 +73,7 @@ local function apply(p)
         tag.Adornee = head
         tag.AlwaysOnTop = true
         tag.LightInfluence = 0
-        tag.MaxDistance = 0
+        tag.MaxDistance = math.huge
         tag.Size = UDim2.fromOffset(220, 26)
         tag.StudsOffset = Vector3.new(0, 3.2, 0)
         tag.Parent = head
@@ -125,9 +125,6 @@ env.NEWTJ_AURA_STOP = function()
 end
 
 bind(Players.PlayerAdded, function(p) pcall(hook, p) end)
-bind(Players.PlayerChangingTeam, function(p)
-    if alive then pcall(apply, p) end
-end)
 bind(Players.PlayerRemoving, function(p)
     pcall(strip, p.Character)
     hooked[p] = nil
