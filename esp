@@ -1,6 +1,7 @@
 -- NEWTJ | TEAM ESP + MENU
 -- Aura = team color (ALLY = blue, ENEMY = orange), Name above head = team-colored text + black outline.
--- Players whose whole body is hidden by the game (Highlight can't draw on invisible parts)
+-- Roblox players and NPC rigs in workspace.BotRigs are supported automatically.
+-- Targets whose whole body is hidden by the game (Highlight can't draw on invisible parts)
 -- get a team-colored box on their root part instead. It follows the Aura toggle.
 -- Menu: draggable window with Aura / Name toggles, minimize and UNLOAD.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
@@ -34,6 +35,7 @@ env.NEWTJ_AURA_STOP = nil
 
 local state = { aura = true, name = true }
 local alive, conns, hooked, gui = true, {}, {}, nil
+local trackedBots = {}
 local liveTweens = setmetatable({}, { __mode = "k" })
 
 local function bind(signal, fn)
@@ -78,11 +80,23 @@ local function removeOldMenus()
     end
 end
 
-local function colorOf(p)
-    if LP.Team ~= nil and p.Team ~= nil and p.Team == LP.Team then
+local function colorForTeam(team)
+    if LP.Team ~= nil and team ~= nil and team == LP.Team then
         return ALLY_COLOR
     end
     return ENEMY_COLOR
+end
+
+-- BotRigs can store Team as a Team instance or its string name, depending on the rig.
+local function teamOfBot(model)
+    local team = model:GetAttribute("Team")
+    if typeof(team) == "Instance" then
+        return team:IsA("Team") and team or nil
+    end
+    if type(team) == "string" and LP.Team ~= nil and team:lower() == LP.Team.Name:lower() then
+        return LP.Team
+    end
+    return nil
 end
 
 local function strip(char)
@@ -112,12 +126,10 @@ local function isHidden(char)
     return parts > 0
 end
 
-local function apply(p)
-    if p == LP then return end
-    local char = p.Character
+local function applyModel(char, targetName, team)
     if not char or not char.Parent then return end
 
-    local color = colorOf(p)
+    local color = colorForTeam(team)
 
     local aura = char:FindFirstChild(AURA)
     if state.aura then
@@ -130,16 +142,19 @@ local function apply(p)
             aura.OutlineTransparency = 0
             aura.Parent = char
         end
+        aura.Adornee = char
+        aura.Enabled = true
         aura.FillColor = color
         aura.OutlineColor = color
     elseif aura then
         aura:Destroy()
     end
 
-    -- fallback marker for players the game has made invisible
+    -- fallback marker for targets the game has made invisible
     local box = char:FindFirstChild(BOX)
     if state.aura and isHidden(char) then
-        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head") or char.PrimaryPart
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso")
+            or char:FindFirstChild("Torso") or char:FindFirstChild("Head") or char.PrimaryPart
         if root then
             if box and box.Adornee ~= root then
                 box:Destroy()
@@ -190,12 +205,26 @@ local function apply(p)
         end
         local txt = tag:FindFirstChild("Text")
         if txt then
-            txt.Text = p.Name
+            txt.Text = targetName
             txt.TextColor3 = color
         end
     elseif tag then
         tag:Destroy()
     end
+end
+
+local function apply(p)
+    if p == LP then return end
+    applyModel(p.Character, p.Name, p.Team)
+end
+
+local function applyBot(model)
+    if not model:IsA("Model") or not model.Parent or not model:FindFirstChildOfClass("Humanoid") then
+        return
+    end
+    -- A Player character owns its effects; avoid applying a second set from BotRigs.
+    if Players:GetPlayerFromCharacter(model) then return end
+    applyModel(model, model.Name, teamOfBot(model))
 end
 
 local function hook(p)
@@ -221,6 +250,24 @@ local function refresh()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP then pcall(apply, p) end
     end
+
+    -- Poll rather than caching BotRigs once: map changes can replace or rebuild the folder.
+    local currentBots = {}
+    local botFolder = workspace:FindFirstChild("BotRigs")
+    if botFolder then
+        for _, model in ipairs(botFolder:GetChildren()) do
+            if model:IsA("Model") and not Players:GetPlayerFromCharacter(model) then
+                pcall(applyBot, model)
+                currentBots[model] = true
+            end
+        end
+    end
+
+    -- Remove effects from rigs that despawned or moved out of BotRigs with the old map.
+    for model in pairs(trackedBots) do
+        if not currentBots[model] then pcall(strip, model) end
+    end
+    trackedBots = currentBots
 end
 
 local function teardown()
@@ -229,6 +276,8 @@ local function teardown()
     conns = {}
     hooked = {}
     for _, p in ipairs(Players:GetPlayers()) do pcall(strip, p.Character) end
+    for model in pairs(trackedBots) do pcall(strip, model) end
+    trackedBots = {}
     if gui then pcall(function() gui:Destroy() end) end
     gui = nil
     if env.NEWTJ_AURA_STOP == teardown then env.NEWTJ_AURA_STOP = nil end
