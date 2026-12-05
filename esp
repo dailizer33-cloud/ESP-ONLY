@@ -561,19 +561,10 @@ local function reduceEffect(inst)
                 fpsRemember(inst, "Transparency")
                 inst.Transparency = 1
             end
-        elseif inst:IsA("BasePart") then
-            local root = lpRootPos()
-            if root then
-                local size = inst.Size
-                if (inst.Position - root).Magnitude > FPS_FAR and not inst.Anchored
-                    and size.X * size.Y * size.Z < 8 and not inCharacter(inst) then
-                    fpsRemember(inst, "Anchored")
-                    inst.Anchored = true
-                    fpsRemember(inst, "Transparency")
-                    inst.Transparency = 1
-                end
-            end
         end
+        -- BaseParts are deliberately never touched: hiding/anchoring far parts
+        -- ate vehicles, tanks and map details in Voxel Wars — gameplay info we
+        -- must keep (reduce-not-delete).
         fpsTouched[inst] = true
     end)
     return ok
@@ -645,6 +636,10 @@ local FIRE_COOLDOWN = 0.3
 local VIM
 local aimOk, aimSvc = pcall(game.GetService, game, "VirtualInputManager")
 if aimOk then VIM = aimSvc end
+-- injected mouse events freeze touch controls on tablets (movement locks up
+-- and clicks never reach the weapon) — Autofire therefore only injects on
+-- devices that actually have a mouse
+local MOUSE_OK = UIS.MouseEnabled
 
 local function pickAimTarget()
     local char = LP.Character
@@ -1127,7 +1122,7 @@ bind(RunService.RenderStepped, function()
         local want = CFrame.lookAt(cam.CFrame.Position, headPos)
         cam.CFrame = cam.CFrame:Lerp(want, 0.25)
     end
-    if state.fire and VIM then
+    if state.fire and VIM and MOUSE_OK then
         local now = os.clock()
         if now - aimLastFire >= FIRE_COOLDOWN then
             local pos = cam:WorldToViewportPoint(headPos)
