@@ -6,8 +6,9 @@
 -- Name tags show DisplayName, optional distance (toggleable, GUI updates only
 -- when text changes) and attribute-based roles. Settings persist via
 -- getgenv().NEWTJ_CONFIG across re-executes.
--- Menu: draggable window with Aura / Name / Box / Tracer / Team check / Hitbox
--- toggles, speed slider + quick presets (16 / 50 / 100), minimize and UNLOAD.
+-- Menu: draggable window with Aura / Name / Box / Tracer / Team check / Hitbox /
+-- Target lock / Autofire toggles, speed slider + quick presets (16 / 50 / 100),
+-- FPS optimizer, minimize and UNLOAD.
 -- Hitbox draws a client-side visual box over each target's damage volume
 -- (visual overlay only, same idea as a hitbox debug visualizer).
 -- FPS optimizer: Lighting + effect reduction presets (Max / Balanced / Off)
@@ -51,7 +52,8 @@ if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 env.NEWTJ_AURA_STOP = nil
 
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
-    teamcheck = false, hitbox = false, speed = false, walkSpeed = 50, fpsLevel = 0 }
+    teamcheck = false, hitbox = false, aim = false, fire = false,
+    speed = false, walkSpeed = 50, fpsLevel = 0 }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
 local tracers = {}
@@ -63,8 +65,8 @@ local function saveConfig()
     env.NEWTJ_CONFIG = {
         aura = state.aura, name = state.name, dist = state.dist,
         box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
-        hitbox = state.hitbox, speed = state.speed, walkSpeed = state.walkSpeed,
-        fpsLevel = state.fpsLevel,
+        hitbox = state.hitbox, aim = state.aim, fire = state.fire,
+        speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
     }
 end
 local function loadConfig()
@@ -633,6 +635,42 @@ local function fpsScan()
     return counts
 end
 
+-- Target lock + Autofire: client-side aim assist that reuses the same target
+-- rules as the ESP (nearest enemy, Team check honored). Target lock eases the
+-- camera onto the target's head; Autofire simulates a click at the head's
+-- screen position on a fixed cooldown, so the game's own fire rate still
+-- applies. Nothing game-owned is touched and there is nothing to restore.
+local aimLastFire = 0
+local FIRE_COOLDOWN = 0.3
+local VIM
+local aimOk, aimSvc = pcall(game.GetService, game, "VirtualInputManager")
+if aimOk then VIM = aimSvc end
+
+local function pickAimTarget()
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+    local bestPos, bestDist = nil, math.huge
+    local function consider(model, team)
+        if not model or not model.Parent then return end
+        if state.teamcheck and team ~= nil and team == LP.Team then return end
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+        if not hum or hum.Health <= 0 or not head then return end
+        local d = (head.Position - root.Position).Magnitude
+        if d < bestDist then
+            bestPos, bestDist = head.Position, d
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then consider(p.Character, p.Team) end
+    end
+    for model in pairs(trackedBots) do
+        consider(model, teamOfBot(model))
+    end
+    return bestPos
+end
+
 local function teardown()
     saveConfig()
     alive = false
@@ -811,11 +849,13 @@ local function buildMenu()
     addToggle(5, "Tracer", "tracer")
     addToggle(6, "Team check", "teamcheck")
     addToggle(7, "Hitbox", "hitbox")
-    local speedPaint = addToggle(8, "Walk speed", "speed")
+    addToggle(8, "Target lock", "aim")
+    addToggle(9, "Autofire", "fire")
+    local speedPaint = addToggle(10, "Walk speed", "speed")
 
     local speeds = make("Frame", {
         Name = "SpeedPresets",
-        LayoutOrder = 9,
+        LayoutOrder = 11,
         Size = UDim2.new(1, 0, 0, 25),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -862,7 +902,7 @@ local function buildMenu()
     -- walk speed slider, live drag updates the value and applies it at once
     local sliderRow = make("Frame", {
         Name = "SpeedSlider",
-        LayoutOrder = 10,
+        LayoutOrder = 12,
         Size = UDim2.new(1, 0, 0, 26),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -936,7 +976,7 @@ local function buildMenu()
     end)
 
     -- FPS scan: one-tap effect census (Particles / Beams+Trails / Lights / Decals)
-    local scanBtn, scanScale = makeButton("FPS scan", 11, 24)
+    local scanBtn, scanScale = makeButton("FPS scan", 13, 24)
     scanBtn.BackgroundColor3 = BG_COLOR
     scanBtn.TextSize = 10
     scanBtn.Text = "FPS scan — active/total"
@@ -957,7 +997,7 @@ local function buildMenu()
     -- FPS presets: Max = everything, Balanced = lighting only, Off = restore all
     local fpsRow = make("Frame", {
         Name = "FpsPresets",
-        LayoutOrder = 12,
+        LayoutOrder = 14,
         Size = UDim2.new(1, 0, 0, 25),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -1001,7 +1041,7 @@ local function buildMenu()
     end
     paintFps()
 
-    local unload, unloadScale = makeButton("Unload", 13)
+    local unload, unloadScale = makeButton("Unload", 15)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
@@ -1074,6 +1114,33 @@ end)
 
 -- re-apply the saved FPS preset after a re-execute
 if state.fpsLevel and state.fpsLevel > 0 then pcall(applyFps) end
+
+-- aim assist loop: lock the camera onto the nearest valid target's head and,
+-- with Autofire on, click at its screen position on the fixed cooldown
+bind(RunService.RenderStepped, function()
+    if not alive or not (state.aim or state.fire) then return end
+    local headPos = pickAimTarget()
+    if not headPos then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    if state.aim then
+        local want = CFrame.lookAt(cam.CFrame.Position, headPos)
+        cam.CFrame = cam.CFrame:Lerp(want, 0.25)
+    end
+    if state.fire and VIM then
+        local now = os.clock()
+        if now - aimLastFire >= FIRE_COOLDOWN then
+            local pos = cam:WorldToViewportPoint(headPos)
+            if pos.Z > 0 then
+                aimLastFire = now
+                pcall(function()
+                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+                end)
+            end
+        end
+    end
+end)
 
 -- tracer drawing loop: bottom-center of the screen to each target's head
 bind(RunService.RenderStepped, function()
