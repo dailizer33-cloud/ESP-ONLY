@@ -710,11 +710,8 @@ end
 
 local lockRayParams = RaycastParams.new()
 lockRayParams.FilterType = Enum.RaycastFilterType.Exclude
-
-local function clearLockPath(origin, targetPosition, model)
-    local hit = workspace:Raycast(origin, targetPosition - origin, lockRayParams)
-    return hit == nil or hit.Instance:IsDescendantOf(model)
-end
+lockRayParams.RespectCanCollide = true
+lockRayParams.IgnoreWater = true
 
 local function pickAimTarget()
     local char = LP.Character
@@ -725,15 +722,15 @@ local function pickAimTarget()
     end
 
     local cam = workspace.CurrentCamera
-    local shooter = char:FindFirstChild("Head") or root
     if state.aim then
-        lockRayParams.FilterDescendantsInstances = { char }
+        if not cam then return nil end
+        lockRayParams.FilterDescendantsInstances = { char, cam }
     end
     local function canLock(model, targetPosition)
         if not state.aim then return true end
-        return cam ~= nil
-            and clearLockPath(cam.CFrame.Position, targetPosition, model)
-            and clearLockPath(shooter.Position, targetPosition, model)
+        local origin = cam.CFrame.Position
+        local hit = workspace:Raycast(origin, targetPosition - origin, lockRayParams)
+        return hit == nil or hit.Instance:IsDescendantOf(model)
     end
 
     local follow = state.followAim
