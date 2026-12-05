@@ -656,6 +656,9 @@ local MOUSE_OK = UIS.MouseEnabled
 -- that is shooting you. Hysteresis: the current lock only yields when another
 -- target is clearly more centered (half its angle), preventing flicker.
 local aimCurrent = nil
+local LOCK_SWITCH_MARGIN = 1.5
+local LOCK_DEADZONE = math.rad(0.12)
+local LOCK_RESPONSE = -60 * math.log(0.75)
 
 local function aimAngleTo(headPos)
     local cam = workspace.CurrentCamera
@@ -732,7 +735,8 @@ local function pickAimTarget()
     end
 
     if follow then
-        if best and currentScore and currentScore <= bestAngle * 2 then
+        local switchMargin = state.aim and LOCK_SWITCH_MARGIN or 0
+        if best and currentScore and currentScore <= bestAngle * 2 + switchMargin then
             return currentPos
         end
     end
@@ -1550,15 +1554,23 @@ if state.fpsLevel and state.fpsLevel > 0 then pcall(applyFps) end
 
 -- aim assist loop: lock the camera onto the nearest valid target's head and,
 -- with Autofire on, click at its screen position on the fixed cooldown
-bind(RunService.RenderStepped, function()
+bind(RunService.RenderStepped, function(dt)
     if not alive or not (state.aim or state.fire) then return end
     local headPos = pickAimTarget()
     if not headPos then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
     if state.aim then
-        local want = CFrame.lookAt(cam.CFrame.Position, headPos)
-        cam.CFrame = cam.CFrame:Lerp(want, 0.25)
+        local view = cam.CFrame
+        local toTarget = headPos - view.Position
+        if toTarget.Magnitude > 0.001 then
+            local direction = toTarget.Unit
+            if view.LookVector:Dot(direction) < math.cos(LOCK_DEADZONE) then
+                local want = CFrame.lookAt(view.Position, headPos)
+                local alpha = 1 - math.exp(-LOCK_RESPONSE * math.min(dt, 0.05))
+                cam.CFrame = view:Lerp(want, alpha)
+            end
+        end
     end
     if state.fire and VIM and MOUSE_OK then
         local now = os.clock()
