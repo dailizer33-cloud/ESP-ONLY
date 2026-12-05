@@ -3,7 +3,9 @@
 -- Roblox players and NPC rigs in workspace.BotRigs are supported automatically.
 -- Targets whose whole body is hidden by the game (Highlight can't draw on invisible parts)
 -- get a team-colored box on their root part instead. It follows the Aura toggle.
--- Name tags show DisplayName with live distance and attribute-based roles.
+-- Name tags show DisplayName, optional distance (toggleable, GUI updates only
+-- when text changes) and attribute-based roles. Settings persist via
+-- getgenv().NEWTJ_CONFIG across re-executes.
 -- Menu: draggable window with Aura / Name / Box / Tracer / Team check toggles,
 -- speed slider + quick presets (16 / 50 / 100), minimize and UNLOAD.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
@@ -49,6 +51,22 @@ local trackedBots = {}
 local tracers = {}
 local tracerFolder = nil
 local walkHum, walkOriginal = nil, nil
+
+-- settings persist across re-executes via getgenv().NEWTJ_CONFIG
+local function saveConfig()
+    env.NEWTJ_CONFIG = {
+        aura = state.aura, name = state.name, dist = state.dist,
+        box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
+        speed = state.speed, walkSpeed = state.walkSpeed,
+    }
+end
+local function loadConfig()
+    local cfg = env.NEWTJ_CONFIG
+    if type(cfg) ~= "table" then return end
+    for key in pairs(state) do
+        if cfg[key] ~= nil then state[key] = cfg[key] end
+    end
+end
 local liveTweens = setmetatable({}, { __mode = "k" })
 
 local function bind(signal, fn)
@@ -247,8 +265,9 @@ local function applyModel(char, targetName, team, target)
                     text = text .. "  " .. math.floor((myRoot.Position - root.Position).Magnitude + 0.5) .. "m"
                 end
             end
-            txt.Text = text
-            txt.TextColor3 = color
+            -- only touch the GUI when the text actually changed (keeps billboards cheap)
+            if txt.Text ~= text then txt.Text = text end
+            if txt.TextColor3 ~= color then txt.TextColor3 = color end
         end
     elseif tag then
         tag:Destroy()
@@ -384,6 +403,7 @@ local function refresh()
 end
 
 local function teardown()
+    saveConfig()
     alive = false
     state.speed = false
     releaseWalkSpeed()
@@ -540,6 +560,7 @@ local function buildMenu()
         paint(true)
         bind(btn.Activated, function()
             state[key] = not state[key]
+            saveConfig()
             paint(false)
             pop(scale)
             if key == "speed" then
@@ -553,10 +574,11 @@ local function buildMenu()
 
     addToggle(1, "Aura", "aura")
     addToggle(2, "Name", "name")
-    addToggle(3, "Box", "box")
-    addToggle(4, "Tracer", "tracer")
-    addToggle(5, "Team check", "teamcheck")
-    local speedPaint = addToggle(6, "Walk speed", "speed")
+    addToggle(3, "Distance", "dist")
+    addToggle(4, "Box", "box")
+    addToggle(5, "Tracer", "tracer")
+    addToggle(6, "Team check", "teamcheck")
+    local speedPaint = addToggle(7, "Walk speed", "speed")
 
     local speeds = make("Frame", {
         Name = "SpeedPresets",
@@ -596,6 +618,7 @@ local function buildMenu()
         bind(btn.Activated, function()
             state.walkSpeed = value
             state.speed = true
+            saveConfig()
             speedPaint(false)
             paintSpeeds()
             pcall(applyWalkSpeed)
@@ -606,7 +629,7 @@ local function buildMenu()
     -- walk speed slider, live drag updates the value and applies it at once
     local sliderRow = make("Frame", {
         Name = "SpeedSlider",
-        LayoutOrder = 7,
+        LayoutOrder = 8,
         Size = UDim2.new(1, 0, 0, 26),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -648,6 +671,7 @@ local function buildMenu()
         ratio = math.clamp(ratio, 0, 1)
         state.walkSpeed = math.floor(SLIDER_MIN + ratio * (SLIDER_MAX - SLIDER_MIN) + 0.5)
         state.speed = true
+        saveConfig()
         paintSlider()
         speedPaint(true)
         paintSpeeds()
@@ -678,7 +702,7 @@ local function buildMenu()
         end
     end)
 
-    local unload, unloadScale = makeButton("Unload", 8)
+    local unload, unloadScale = makeButton("Unload", 9)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
@@ -724,6 +748,7 @@ end
 
 env.NEWTJ_AURA_STOP = teardown
 
+loadConfig()
 removeOldMenus()
 local okMenu, errMenu = pcall(buildMenu)
 if not okMenu then warn("[NEWTJ] menu error: " .. tostring(errMenu)) end
