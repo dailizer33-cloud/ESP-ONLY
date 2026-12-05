@@ -686,19 +686,42 @@ local function aimTargetAlive(model)
     return head ~= nil
 end
 
+local lockRayParams = RaycastParams.new()
+lockRayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function clearLockPath(origin, targetPosition, model)
+    local hit = workspace:Raycast(origin, targetPosition - origin, lockRayParams)
+    return hit == nil or hit.Instance:IsDescendantOf(model)
+end
+
 local function pickAimTarget()
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then
+        aimCurrent = nil
+        return nil
+    end
+
+    local cam = workspace.CurrentCamera
+    local shooter = char:FindFirstChild("Head") or root
+    if state.aim then
+        lockRayParams.FilterDescendantsInstances = { char }
+    end
+    local function canLock(model, targetPosition)
+        if not state.aim then return true end
+        return cam ~= nil
+            and clearLockPath(cam.CFrame.Position, targetPosition, model)
+            and clearLockPath(shooter.Position, targetPosition, model)
+    end
+
     local follow = state.followAim
     local fov = state.aimFov or 25
 
-    if aimTargetAlive(aimCurrent) and not follow then
-        local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
-        if head then return head.Position end
-    end
-
     local currentPos, currentScore
-    if follow and aimTargetAlive(aimCurrent) then
+    if aimTargetAlive(aimCurrent) then
         local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
-        if head then
+        if head and canLock(aimCurrent, head.Position) then
+            if not follow then return head.Position end
             local angle = aimAngleTo(head.Position)
             if angle <= fov then
                 currentPos, currentScore = head.Position, angle
@@ -706,9 +729,6 @@ local function pickAimTarget()
         end
     end
 
-    local char = LP.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return nil end
     local best, bestDist, bestAngle = nil, math.huge, math.huge
     local function consider(model, team)
         if not model or not model.Parent then return end
@@ -720,10 +740,10 @@ local function pickAimTarget()
         if follow then
             local angle = aimAngleTo(head.Position)
             if angle > fov then return end
-            if angle < bestAngle then
+            if angle < bestAngle and canLock(model, head.Position) then
                 best, bestAngle, bestDist = model, angle, d
             end
-        elseif d < bestDist then
+        elseif d < bestDist and canLock(model, head.Position) then
             best, bestDist = model, d
         end
     end
