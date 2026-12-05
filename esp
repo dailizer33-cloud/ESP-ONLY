@@ -4,7 +4,7 @@ TAYJAY // LUXURY EDITION - ESP & MOVEMENT HUB
 ============================================================================
 Redesigned from the legacy stepped-triangle layout into a high-end,
 modern Obsidian & Champagne Gold floating dashboard.
-​Features included:
+Features included:
 - Smooth Draggable UI & Minimize/Expand Toggle
 - Player Highlight ESP (Aura ON/OFF) with Team/Enemy color support
 - Player Billboard ESP (Name & Distance ON/OFF)
@@ -12,14 +12,14 @@ modern Obsidian & Champagne Gold floating dashboard.
 - Clean Unload & Memory Cleanup (UNLOAD)
 ============================================================================
 ]]
-​-- // Services
+-- // Services
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
-​local LocalPlayer = Players.LocalPlayer
-​-- // Cleanup any existing instance before loading
+local LocalPlayer = Players.LocalPlayer
+-- // Cleanup any existing instance before loading
 local UI_NAME = "TAYJAY_Luxury_Hub"
 local function SafeGetParent()
 local success, result = pcall(function()
@@ -30,11 +30,11 @@ return result
 end
 return LocalPlayer:WaitForChild("PlayerGui")
 end
-​local ParentGui = SafeGetParent()
+local ParentGui = SafeGetParent()
 if ParentGui:FindFirstChild(UI_NAME) then
 ParentGui[UI_NAME]:Destroy()
 end
-​-- // State Management
+-- // State Management
 local State = {
 Aura = true,          -- Default ON as shown in reference
 Name = true,          -- Default ON as shown in reference
@@ -43,9 +43,9 @@ TargetSpeed = 32,     -- Selected speed value
 Minimized = false,
 Unloaded = false
 }
-​local Connections = {}
+local Connections = {}
 local ESPObjects = {}
-​-- // Color Palette (Obsidian & Champagne Gold Luxury Theme)
+-- // Color Palette (Obsidian & Champagne Gold Luxury Theme)
 local Theme = {
 Background      = Color3.fromRGB(16, 17, 21),
 Card            = Color3.fromRGB(24, 26, 32),
@@ -61,7 +61,7 @@ DangerHover     = Color3.fromRGB(220, 70, 85),
 ESPFill         = Color3.fromRGB(235, 110, 45),
 ESPOutline      = Color3.fromRGB(255, 195, 90)
 }
-​-- // Helper Functions for UI Creation
+-- // Helper Functions for UI Creation
 local function Create(className, properties, children)
 local instance = Instance.new(className)
 for k, v in pairs(properties or {}) do
@@ -72,20 +72,20 @@ child.Parent = instance
 end
 return instance
 end
-​local function Tween(obj, duration, props)
+local function Tween(obj, duration, props)
 local info = TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 local anim = TweenService:Create(obj, info, props)
 anim:Play()
 return anim
 end
-​-- // Build Main ScreenGui
+-- // Build Main ScreenGui
 local ScreenGui = Create("ScreenGui", {
 Name = UI_NAME,
 ResetOnSpawn = false,
 ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 Parent = ParentGui
 })
-​-- // Main Container Card (Sleek Vertical Luxury Panel)
+-- // Main Container Card (Sleek Vertical Luxury Panel)
 local MainFrame = Create("Frame", {
 Name = "MainFrame",
 Size = UDim2.new(0, 236, 0, 318),
@@ -112,7 +112,7 @@ ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 14, 18))
 })
 })
 })
-​-- // Top Gold Accent Bar
+-- // Top Gold Accent Bar
 local TopAccent = Create("Frame", {
 Name = "TopAccent",
 Size = UDim2.new(0.45, 0, 0, 2),
@@ -123,14 +123,14 @@ Parent = MainFrame
 }, {
 Create("UICorner", { CornerRadius = UDim.new(1, 0) })
 })
-​-- // Header Section (Draggable)
+-- // Header Section (Draggable)
 local Header = Create("Frame", {
 Name = "Header",
 Size = UDim2.new(1, 0, 0, 44),
 BackgroundTransparency = 1,
 Parent = MainFrame
 })
-​local BrandTitle = Create("TextLabel", {
+local BrandTitle = Create("TextLabel", {
 Name = "BrandTitle",
 Size = UDim2.new(1, -60, 0, 22),
 Position = UDim2.new(0, 16, 0, 7),
@@ -142,7 +142,7 @@ TextSize = 14,
 TextXAlignment = Enum.TextXAlignment.Left,
 Parent = Header
 })
-​local SubTitle = Create("TextLabel", {
+local SubTitle = Create("TextLabel", {
 Name = "SubTitle",
 Size = UDim2.new(1, -60, 0, 14),
 Position = UDim2.new(0, 16, 0, 25),
@@ -154,7 +154,7 @@ TextSize = 9,
 TextXAlignment = Enum.TextXAlignment.Left,
 Parent = Header
 })
-​-- Minimize Button
+-- Minimize Button
 local MinimizeBtn = Create("TextButton", {
 Name = "MinimizeBtn",
 Size = UDim2.new(0, 26, 0, 26),
@@ -170,7 +170,7 @@ Parent = Header
 Create("UICorner", { CornerRadius = UDim.new(0, 7) }),
 Create("UIStroke", { Color = Theme.Border, Thickness = 1 })
 })
-​-- Header Divider Line
+-- Header Divider Line
 Create("Frame", {
 Name = "Divider",
 Size = UDim2.new(1, -28, 0, 1),
@@ -180,7 +180,7 @@ BackgroundTransparency = 0.4,
 BorderSizePixel = 0,
 Parent = MainFrame
 })
-​-- // Content Container
+-- // Content Container
 local Content = Create("Frame", {
 Name = "Content",
 Size = UDim2.new(1, 0, 1, -46),
@@ -188,7 +188,7 @@ Position = UDim2.new(0, 0, 0, 46),
 BackgroundTransparency = 1,
 Parent = MainFrame
 })
-​-- // Component Builder: Luxury Toggle Pill Button
+-- // Component Builder: Luxury Toggle Pill Button
 local function CreateToggleRow(labelText, yPos, initialState, onToggle)
 local btn = Create("TextButton", {
 Name = labelText .. "Toggle",
@@ -207,7 +207,7 @@ Thickness = 1,
 Transparency = initialState and 0.2 or 0
 })
 })
-​-- Left Indicator Dot
+-- Left Indicator Dot
 local dot = Create("Frame", {
 Name = "Dot",
 Size = UDim2.new(0, 6, 0, 6),
@@ -218,7 +218,7 @@ Parent = btn
 }, {
 Create("UICorner", { CornerRadius = UDim.new(1, 0) })
 })
-​-- Feature Name
+-- Feature Name
 local titleLbl = Create("TextLabel", {
 Name = "Title",
 Size = UDim2.new(0.6, 0, 1, 0),
@@ -231,7 +231,7 @@ TextSize = 12,
 TextXAlignment = Enum.TextXAlignment.Left,
 Parent = btn
 })
-​-- Right Status Pill Badge
+-- Right Status Pill Badge
 local statusBadge = Create("Frame", {
 Name = "Badge",
 Size = UDim2.new(0, 42, 0, 20),
@@ -242,7 +242,7 @@ Parent = btn
 }, {
 Create("UICorner", { CornerRadius = UDim.new(0, 5) })
 })
-​local statusLbl = Create("TextLabel", {
+local statusLbl = Create("TextLabel", {
 Name = "Status",
 Size = UDim2.new(1, 0, 1, 0),
 BackgroundTransparency = 1,
@@ -252,8 +252,8 @@ TextColor3 = initialState and Theme.Gold or Theme.TextSecondary,
 TextSize = 10,
 Parent = statusBadge
 })
-​local active = initialState
-​local function UpdateVisuals(newState)
+local active = initialState
+local function UpdateVisuals(newState)
 active = newState
 Tween(btn, 0.2, {
 BackgroundColor3 = active and Theme.Gold or Theme.Card
@@ -275,28 +275,28 @@ Tween(statusLbl, 0.2, {
 TextColor3 = active and Theme.Gold or Theme.TextSecondary
 })
 end
-​btn.MouseButton1Click:Connect(function()
+btn.MouseButton1Click:Connect(function()
 UpdateVisuals(not active)
 if onToggle then
 onToggle(active)
 end
 end)
-​return btn, UpdateVisuals
+return btn, UpdateVisuals
 end
-​-- // Create Main Feature Toggles
+-- // Create Main Feature Toggles
 CreateToggleRow("Aura ESP", 10, State.Aura, function(enabled)
 State.Aura = enabled
 end)
-​CreateToggleRow("Name ESP", 54, State.Name, function(enabled)
+CreateToggleRow("Name ESP", 54, State.Name, function(enabled)
 State.Name = enabled
 end)
-​CreateToggleRow("Speed Boost", 98, State.Speed, function(enabled)
+CreateToggleRow("Speed Boost", 98, State.Speed, function(enabled)
 State.Speed = enabled
 if not enabled and LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
 LocalPlayer.Character:FindFirstChildOfClass("Humanoid").WalkSpeed = 16
 end
 end)
-​-- // Speed Presets Grid (16, 32, 50, 75, 100, 150)
+-- // Speed Presets Grid (16, 32, 50, 75, 100, 150)
 local SpeedContainer = Create("Frame", {
 Name = "SpeedContainer",
 Size = UDim2.new(1, -28, 0, 68),
@@ -308,9 +308,9 @@ Parent = Content
 Create("UICorner", { CornerRadius = UDim.new(0, 9) }),
 Create("UIStroke", { Color = Theme.Border, Thickness = 1, Transparency = 0.4 })
 })
-​local SpeedPresets = { 16, 32, 50, 75, 100, 150 }
+local SpeedPresets = { 16, 32, 50, 75, 100, 150 }
 local PresetButtons = {}
-​local function RefreshPresetButtons()
+local function RefreshPresetButtons()
 for val, btnObj in pairs(PresetButtons) do
 local isSelected = (State.TargetSpeed == val)
 Tween(btnObj, 0.18, {
@@ -324,11 +324,11 @@ Color = isSelected and Theme.Gold or Theme.Border
 end
 end
 end
-​for index, speedVal in ipairs(SpeedPresets) do
+for index, speedVal in ipairs(SpeedPresets) do
 local col = (index - 1) % 3
 local row = math.floor((index - 1) / 3)
 local btnWidth = (208 - 24) / 3 -- 3 columns with clean spacing
-​local presetBtn = Create("TextButton", {
+local presetBtn = Create("TextButton", {
 Name = "Speed_" .. tostring(speedVal),
 Size = UDim2.new(0, btnWidth, 0, 24),
 Position = UDim2.new(0, 6 + col * (btnWidth + 6), 0, 7 + row * 30),
@@ -347,13 +347,13 @@ Color = (State.TargetSpeed == speedVal) and Theme.Gold or Theme.Border,
 Thickness = 1
 })
 })
-​presetBtn.MouseButton1Click:Connect(function()
+presetBtn.MouseButton1Click:Connect(function()
 State.TargetSpeed = speedVal
 RefreshPresetButtons()
 end)
-​PresetButtons[speedVal] = presetBtn
+PresetButtons[speedVal] = presetBtn
 end
-​-- // Unload Button (Sleek Crimson Accent Pill)
+-- // Unload Button (Sleek Crimson Accent Pill)
 local UnloadBtn = Create("TextButton", {
 Name = "UnloadBtn",
 Size = UDim2.new(1, -28, 0, 32),
@@ -370,13 +370,13 @@ Parent = Content
 Create("UICorner", { CornerRadius = UDim.new(0, 8) }),
 Create("UIStroke", { Color = Theme.DangerHover, Thickness = 1, Transparency = 0.3 })
 })
-​UnloadBtn.MouseEnter:Connect(function()
+UnloadBtn.MouseEnter:Connect(function()
 Tween(UnloadBtn, 0.15, { BackgroundColor3 = Theme.DangerHover, BackgroundTransparency = 0 })
 end)
-​UnloadBtn.MouseLeave:Connect(function()
+UnloadBtn.MouseLeave:Connect(function()
 Tween(UnloadBtn, 0.15, { BackgroundColor3 = Theme.Danger, BackgroundTransparency = 0.15 })
 end)
-​-- // Minimize / Expand Interaction
+-- // Minimize / Expand Interaction
 MinimizeBtn.MouseButton1Click:Connect(function()
 State.Minimized = not State.Minimized
 MinimizeBtn.Text = State.Minimized and "+" or "—"
@@ -384,27 +384,27 @@ Tween(MainFrame, 0.28, {
 Size = State.Minimized and UDim2.new(0, 236, 0, 44) or UDim2.new(0, 236, 0, 318)
 })
 end)
-​-- // Smooth Dragging Logic (Supports Mouse & Touch / Mobile)
+-- // Smooth Dragging Logic (Supports Mouse & Touch / Mobile)
 do
 local dragging, dragInput, dragStart, startPos
-​Header.InputBegan:Connect(function(input)
+Header.InputBegan:Connect(function(input)
 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 dragging = true
 dragStart = input.Position
 startPos = MainFrame.Position
-​input.Changed:Connect(function()
+input.Changed:Connect(function()
 if input.UserInputState == Enum.UserInputState.End then
 dragging = false
 end
 end)
 end
 end)
-​Header.InputChanged:Connect(function(input)
+Header.InputChanged:Connect(function(input)
 if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 dragInput = input
 end
 end)
-​table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
+table.insert(Connections, UserInputService.InputChanged:Connect(function(input)
 if input == dragInput and dragging then
 local delta = input.Position - dragStart
 MainFrame.Position = UDim2.new(
@@ -416,10 +416,10 @@ startPos.Y.Offset + delta.Y
 end
 end))
 end
-​-- ============================================================================
+-- ============================================================================
 -- CORE GAMEPLAY LOGIC: AURA ESP, NAME ESP & WALK SPEED
 -- ============================================================================
-​local function ClearPlayerESP(player)
+local function ClearPlayerESP(player)
 if ESPObjects[player] then
 if ESPObjects[player].Highlight then
 ESPObjects[player].Highlight:Destroy()
@@ -430,19 +430,19 @@ end
 ESPObjects[player] = nil
 end
 end
-​local function UpdatePlayerESP(player)
+local function UpdatePlayerESP(player)
 if player == LocalPlayer then return end
-​local character = player.Character
+local character = player.Character
 local head = character and character:FindFirstChild("Head")
 local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-​if not character or not head or not humanoid or humanoid.Health <= 0 then
+if not character or not head or not humanoid or humanoid.Health <= 0 then
 ClearPlayerESP(player)
 return
 end
-​if not ESPObjects[player] then
+if not ESPObjects[player] then
 ESPObjects[player] = {}
 end
-​-- 1. Aura Highlight ESP
+-- 1. Aura Highlight ESP
 if State.Aura then
 local hl = ESPObjects[player].Highlight
 if not hl or hl.Parent ~= character then
@@ -465,7 +465,7 @@ ESPObjects[player].Highlight:Destroy()
 ESPObjects[player].Highlight = nil
 end
 end
-​-- 2. Name & Distance Billboard ESP
+-- 2. Name & Distance Billboard ESP
 if State.Name then
 local bb = ESPObjects[player].Billboard
 if not bb or bb.Parent ~= head then
@@ -492,7 +492,7 @@ Text = player.Name
 })
 ESPObjects[player].Billboard = bb
 end
-​-- Update distance text live
+-- Update distance text live
 local tagText = bb:FindFirstChild("TagText")
 if tagText and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
 local dist = math.floor((LocalPlayer.Character.HumanoidRootPart.Position - head.Position).Magnitude)
@@ -505,10 +505,10 @@ ESPObjects[player].Billboard = nil
 end
 end
 end
-​-- // Main Render Loop
+-- // Main Render Loop
 table.insert(Connections, RunService.RenderStepped:Connect(function()
 if State.Unloaded then return end
-​-- Enforce WalkSpeed when enabled
+-- Enforce WalkSpeed when enabled
 if State.Speed then
 local char = LocalPlayer.Character
 local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -516,35 +516,35 @@ if hum and hum.WalkSpeed ~= State.TargetSpeed then
 hum.WalkSpeed = State.TargetSpeed
 end
 end
-​-- Update ESP for all active players
+-- Update ESP for all active players
 for _, player in ipairs(Players:GetPlayers()) do
 if player ~= LocalPlayer then
 UpdatePlayerESP(player)
 end
 end
 end))
-​-- // Clean up when a player leaves
+-- // Clean up when a player leaves
 table.insert(Connections, Players.PlayerRemoving:Connect(function(player)
 ClearPlayerESP(player)
 end))
-​-- // Full Unload Handler
+-- // Full Unload Handler
 UnloadBtn.MouseButton1Click:Connect(function()
 State.Unloaded = true
-​-- Disconnect all loops & input listeners
+-- Disconnect all loops & input listeners
 for _, conn in ipairs(Connections) do
 if conn and conn.Connected then
 conn:Disconnect()
 end
 end
-​-- Clear all ESP highlights & tags
+-- Clear all ESP highlights & tags
 for player, _ in pairs(ESPObjects) do
 ClearPlayerESP(player)
 end
-​-- Reset WalkSpeed to default
+-- Reset WalkSpeed to default
 if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
 LocalPlayer.Character:FindFirstChildOfClass("Humanoid").WalkSpeed = 16
 end
-​-- Smooth fade-out before destroying UI
+-- Smooth fade-out before destroying UI
 Tween(MainFrame, 0.2, { Size = UDim2.new(0, 236, 0, 0), BackgroundTransparency = 1 })
 task.wait(0.22)
 ScreenGui:Destroy()
