@@ -6,8 +6,9 @@
 -- Name tags show DisplayName, optional distance (toggleable, GUI updates only
 -- when text changes) and attribute-based roles. Settings persist via
 -- getgenv().NEWTJ_CONFIG across re-executes.
--- Menu: war-game tabbed window — COMBAT (ESP + aim assist), MOVE (speed
--- slider + presets), FPS (scan + optimizer), SYS (profiles + float option) —
+-- Menu: war-game tabbed window — ESP (auras, tags, boxes), AIM (target
+-- lock + follow aim + FOV cone), MOVE (speed slider + presets), FPS (scan
+-- + optimizer), SYS (profiles + float option) —
 -- with floating quick toggles 🎯 Target lock / 📦 Hitbox / 🔒 drag lock,
 -- draggable positions (persisted), tap to switch, drag, minimize and
 -- UNLOAD always visible at the bottom.
@@ -878,7 +879,8 @@ local function buildMenu()
     }, tabBar)
     local pages, tabButtons = {}, {}
     local TAB_DEFS = {
-        { id = "combat", label = "COMBAT" },
+        { id = "esp", label = "ESP" },
+        { id = "aim", label = "AIM" },
         { id = "move", label = "MOVE" },
         { id = "fps", label = "FPS" },
         { id = "sys", label = "SYS" },
@@ -908,7 +910,7 @@ local function buildMenu()
         make("UICorner", { CornerRadius = UDim.new(0, 6) }, tab)
         tabButtons[def.id] = tab
     end
-    local combatPg, movePg, fpsPg = pages.combat, pages.move, pages.fps
+    local espPg, aimPg, movePg, fpsPg = pages.esp, pages.aim, pages.move, pages.fps
     local function selectTab(id)
         for tabId, page in pairs(pages) do
             page.Visible = tabId == id
@@ -922,7 +924,7 @@ local function buildMenu()
     for tabId, tab in pairs(tabButtons) do
         bind(tab.Activated, function() selectTab(tabId) end)
     end
-    selectTab("combat")
+    selectTab("esp")
 
     local function makeButton(name, order, height, parent)
         local btn = make("TextButton", {
@@ -979,17 +981,17 @@ local function buildMenu()
     end
 
     local togglePaints = {}
-    togglePaints.aura = addToggle(1, "Aura", "aura", combatPg)
-    togglePaints.name = addToggle(2, "Name", "name", combatPg)
-    togglePaints.dist = addToggle(3, "Distance", "dist", combatPg)
-    togglePaints.box = addToggle(4, "Box", "box", combatPg)
-    togglePaints.tracer = addToggle(5, "Tracer", "tracer", combatPg)
-    togglePaints.teamcheck = addToggle(6, "Team check", "teamcheck", combatPg)
-    togglePaints.hitbox = addToggle(7, "Hitbox", "hitbox", combatPg)
-    togglePaints.aim = addToggle(8, "Target lock", "aim", combatPg)
-    togglePaints.fire = addToggle(9, "Autofire", "fire", combatPg)
-    togglePaints.followAim = addToggle(10, "Follow aim", "followAim", combatPg)
-    togglePaints.floaters = addToggle(12, "Float buttons", "floaters", combatPg)
+    togglePaints.aura = addToggle(1, "Aura", "aura", espPg)
+    togglePaints.name = addToggle(2, "Name", "name", espPg)
+    togglePaints.dist = addToggle(3, "Distance", "dist", espPg)
+    togglePaints.box = addToggle(4, "Box", "box", espPg)
+    togglePaints.tracer = addToggle(5, "Tracer", "tracer", espPg)
+    togglePaints.teamcheck = addToggle(6, "Team check", "teamcheck", espPg)
+    togglePaints.hitbox = addToggle(7, "Hitbox", "hitbox", espPg)
+    togglePaints.aim = addToggle(1, "Target lock", "aim", aimPg)
+    togglePaints.fire = addToggle(2, "Autofire", "fire", aimPg)
+    togglePaints.followAim = addToggle(3, "Follow aim", "followAim", aimPg)
+    togglePaints.floaters = addToggle(5, "Float buttons", "floaters", aimPg)
     togglePaints.speed = addToggle(1, "Walk speed", "speed", movePg)
     local speedPaint = togglePaints.speed
 
@@ -1122,7 +1124,7 @@ local function buildMenu()
         Size = UDim2.new(1, 0, 0, 28),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-    }, combatPg)
+    }, aimPg)
     local fovTrack = make("Frame", {
         Name = "Track",
         Position = UDim2.new(0, 4, 0.5, -3),
