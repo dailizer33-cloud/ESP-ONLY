@@ -1,0 +1,1422 @@
+-- NEWTJ | TEAM ESP + MENU
+-- Aura = team color (ALLY = blue, ENEMY = orange), Name above head = team-colored text + black outline.
+-- Roblox players and NPC rigs in workspace.BotRigs are supported automatically.
+-- Targets whose whole body is hidden by the game (Highlight can't draw on invisible parts)
+-- get a team-colored box on their root part instead. It follows the Aura toggle.
+-- Name tags show DisplayName, optional distance (toggleable, GUI updates only
+-- when text changes) and attribute-based roles. Settings persist via
+-- getgenv().NEWTJ_CONFIG across re-executes.
+-- Menu: war-game tabbed window — COMBAT (ESP + aim assist), MOVE (speed
+-- slider + presets), FPS (scan + optimizer), SYS (setting profiles) — with
+-- floating quick toggles (Target lock / Hitbox, draggable, tap to switch),
+-- drag, minimize and UNLOAD always visible at the bottom.
+-- Hitbox draws a client-side visual box over each target's damage volume
+-- (visual overlay only, same idea as a hitbox debug visualizer).
+-- FPS optimizer: Lighting + effect reduction presets (Max / Balanced / Off)
+-- and an effect scanner. Reduce-not-delete: every changed property is saved
+-- and restored by UNLOAD or any preset switch.
+-- Re-executing first cleans up the previous run (connections, menu, auras).
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local LP = Players.LocalPlayer
+if not LP then return end
+
+local AURA, TAG, MENU, BOX, HITBOX =
+    "NEWTJ_Aura", "NEWTJ_Name", "NEWTJ_ESP_Menu", "NEWTJ_Box", "NEWTJ_Hitbox"
+local OLD_AURA, OLD_TAG = "NEWTJ_MM2_Highlight", "NEWTJ_MM2_TeamTag"
+
+local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
+local ENEMY_COLOR = Color3.fromRGB(255, 145, 45)
+
+local BG_COLOR = Color3.fromRGB(19, 22, 29)
+local ON_COLOR = Color3.fromRGB(32, 167, 164)
+local OFF_COLOR = Color3.fromRGB(39, 44, 55)
+local UNLOAD_COLOR = Color3.fromRGB(177, 53, 72)
+local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
+local MUTED_COLOR = Color3.fromRGB(167, 179, 198)
+
+local PANEL_W, HEADER_H, ROW_H = 204, 30, 36
+local SPEED_VALUES = { 16, 50, 100 }
+local SLIDER_MIN, SLIDER_MAX = 16, 150
+
+local FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local POP_DOWN = TweenInfo.new(0.06, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local POP_UP = TweenInfo.new(0.12, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local OPEN = TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+local env = (type(getgenv) == "function" and getgenv()) or _G
+
+-- 1) stop the previous run: disconnect its connections, remove its auras and menu
+if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
+env.NEWTJ_AURA_STOP = nil
+
+local state = { aura = true, name = true, dist = true, box = false, tracer = false,
+    teamcheck = false, hitbox = false, aim = false, fire = false,
+    speed = false, walkSpeed = 50, fpsLevel = 0 }
+local alive, conns, hooked, gui = true, {}, {}, nil
+local trackedBots = {}
+local tracers = {}
+local tracerFolder = nil
+local walkHum, walkOriginal = nil, nil
+
+-- settings persist across re-executes via getgenv().NEWTJ_CONFIG
+local function saveConfig()
+    env.NEWTJ_CONFIG = {
+        aura = state.aura, name = state.name, dist = state.dist,
+        box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
+        hitbox = state.hitbox, aim = state.aim, fire = state.fire,
+        speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
+    }
+end
+local function loadConfig()
+    local cfg = env.NEWTJ_CONFIG
+    if type(cfg) ~= "table" then return end
+    for key in pairs(state) do
+        if cfg[key] ~= nil then state[key] = cfg[key] end
+    end
+end
+local liveTweens = setmetatable({}, { __mode = "k" })
+
+local function bind(signal, fn)
+    local ok, c = pcall(function() return signal:Connect(fn) end)
+    if ok and c then
+        conns[#conns + 1] = c
+        return c
+    end
+    return nil
+end
+
+local function tween(obj, props, info)
+    local prev = liveTweens[obj]
+    if prev then pcall(function() prev:Cancel() end) end
+    local t = TweenService:Create(obj, info or FAST, props)
+    liveTweens[obj] = t
+    t:Play()
+    return t
+end
+
+local function guiParents()
+    local list = {}
+    if type(gethui) == "function" then
+        local ok, h = pcall(gethui)
+        if ok and h then list[#list + 1] = h end
+    end
+    local okCore, core = pcall(function() return game:GetService("CoreGui") end)
+    if okCore and core then list[#list + 1] = core end
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    if pg then list[#list + 1] = pg end
+    return list
+end
+
+-- 2) remove menus left behind by older runs (in case the old STOP was lost)
+local function removeOldMenus()
+    for _, parent in ipairs(guiParents()) do
+        pcall(function()
+            for _, child in ipairs(parent:GetChildren()) do
+                if child.Name == MENU then child:Destroy() end
+            end
+        end)
+    end
+end
+
+local function colorForTeam(team)
+    if LP.Team ~= nil and team ~= nil and team == LP.Team then
+        return ALLY_COLOR
+    end
+    return ENEMY_COLOR
+end
+
+-- BotRigs can store Team as a Team instance or its string name, depending on the rig.
+local function teamOfBot(model)
+    local team = model:GetAttribute("Team")
+    if typeof(team) == "Instance" then
+        return team:IsA("Team") and team or nil
+    end
+    if type(team) == "string" and LP.Team ~= nil and team:lower() == LP.Team.Name:lower() then
+        return LP.Team
+    end
+    return nil
+end
+
+local function strip(char)
+    if not char then return end
+    for _, child in ipairs(char:GetChildren()) do
+        if child.Name == AURA or child.Name == OLD_AURA or child.Name == BOX
+            or child.Name == HITBOX then child:Destroy() end
+    end
+    local head = char:FindFirstChild("Head")
+    if head then
+        for _, child in ipairs(head:GetChildren()) do
+            if child.Name == TAG or child.Name == OLD_TAG then child:Destroy() end
+        end
+    end
+end
+
+-- true when every part of the character is (nearly) invisible
+local function isHidden(char)
+    local parts = 0
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") then
+            parts = parts + 1
+            if d.Transparency < 0.95 and d.LocalTransparencyModifier < 0.95 then
+                return false
+            end
+        end
+    end
+    return parts > 0
+end
+
+-- Generic role detection: many games expose roles as instance attributes.
+local function roleOf(target)
+    if not target then return nil end
+    local ok, role = pcall(function()
+        return target:GetAttribute("Role") or target:GetAttribute("RoleName") or target:GetAttribute("Job")
+    end)
+    if ok and type(role) == "string" and role ~= "" then return role end
+    return nil
+end
+
+local function applyModel(char, targetName, team, target)
+    if not char or not char.Parent then return end
+
+    local color = colorForTeam(team)
+
+    local aura = char:FindFirstChild(AURA)
+    local box = char:FindFirstChild(BOX)
+    local hit = char:FindFirstChild(HITBOX)
+    local head = char:FindFirstChild("Head")
+    local tag = head and head:FindFirstChild(TAG) or nil
+
+    -- Team Check: allies get no effects at all
+    if state.teamcheck and team ~= nil and team == LP.Team then
+        if aura then aura:Destroy() end
+        if box then box:Destroy() end
+        if hit then hit:Destroy() end
+        if tag then tag:Destroy() end
+        return
+    end
+
+    if state.aura then
+        if not aura then
+            aura = Instance.new("Highlight")
+            aura.Name = AURA
+            aura.Adornee = char
+            aura.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            aura.FillTransparency = 0.55
+            aura.OutlineTransparency = 0
+            aura.Parent = char
+        end
+        aura.Adornee = char
+        aura.Enabled = true
+        aura.FillColor = color
+        aura.OutlineColor = color
+    elseif aura then
+        aura:Destroy()
+    end
+
+    -- optional box marker, also the fallback for targets the game has made invisible
+    if state.box or (state.aura and isHidden(char)) then
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso")
+            or char:FindFirstChild("Torso") or char:FindFirstChild("Head") or char.PrimaryPart
+        if root then
+            if box and box.Adornee ~= root then
+                box:Destroy()
+                box = nil
+            end
+            if not box then
+                box = Instance.new("BoxHandleAdornment")
+                box.Name = BOX
+                box.Adornee = root
+                box.AlwaysOnTop = true
+                box.ZIndex = 1
+                box.Size = Vector3.new(4, 5.5, 2)
+                box.Transparency = 0.5
+                box.Parent = char
+            end
+            box.Color3 = color
+        elseif box then
+            box:Destroy()
+        end
+    elseif box then
+        box:Destroy()
+    end
+
+    -- hitbox viewer: a clean client-side box over the target's damage volume
+    if state.hitbox then
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso")
+            or char:FindFirstChild("Torso") or char:FindFirstChild("Head") or char.PrimaryPart
+        if root then
+            if hit and hit.Adornee ~= root then
+                hit:Destroy()
+                hit = nil
+            end
+            if not hit then
+                hit = Instance.new("BoxHandleAdornment")
+                hit.Name = HITBOX
+                hit.Adornee = root
+                hit.AlwaysOnTop = true
+                hit.ZIndex = 0
+                hit.Size = Vector3.new(4, 6, 2)
+                hit.Transparency = 0.75
+                hit.Parent = char
+            end
+            hit.Color3 = color
+        elseif hit then
+            hit:Destroy()
+        end
+    elseif hit then
+        hit:Destroy()
+    end
+
+    if not head then return end
+    if state.name then
+        if not tag then
+            tag = Instance.new("BillboardGui")
+            tag.Name = TAG
+            tag.Adornee = head
+            tag.AlwaysOnTop = true
+            tag.LightInfluence = 0
+            tag.MaxDistance = math.huge
+            tag.Size = UDim2.fromOffset(150, 14)
+            tag.StudsOffset = Vector3.new(0, 2.2, 0)
+            tag.Parent = head
+            local txt = Instance.new("TextLabel")
+            txt.Name = "Text"
+            txt.BackgroundTransparency = 1
+            txt.Size = UDim2.fromScale(1, 1)
+            txt.Font = Enum.Font.GothamBold
+            txt.TextSize = 10
+            txt.TextColor3 = color
+            txt.TextStrokeColor3 = Color3.new(0, 0, 0)
+            txt.TextStrokeTransparency = 0
+            txt.Parent = tag
+        end
+        local txt = tag:FindFirstChild("Text")
+        if txt then
+            local text = targetName
+            local roleText = roleOf(target) or roleOf(char)
+            if roleText then text = text .. " [" .. roleText .. "]" end
+            if state.dist then
+                local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+                if myRoot and root then
+                    text = text .. "  " .. math.floor((myRoot.Position - root.Position).Magnitude + 0.5) .. "m"
+                end
+            end
+            -- only touch the GUI when the text actually changed (keeps billboards cheap)
+            if txt.Text ~= text then txt.Text = text end
+            if txt.TextColor3 ~= color then txt.TextColor3 = color end
+        end
+    elseif tag then
+        tag:Destroy()
+    end
+end
+
+local function apply(p)
+    if p == LP then return end
+    applyModel(p.Character, p.DisplayName or p.Name, p.Team, p)
+end
+
+local function applyBot(model)
+    if not model:IsA("Model") or not model.Parent or not model:FindFirstChildOfClass("Humanoid") then
+        return
+    end
+    -- A Player character owns its effects; avoid applying a second set from BotRigs.
+    if Players:GetPlayerFromCharacter(model) then return end
+    applyModel(model, model.Name, teamOfBot(model), model)
+end
+
+-- WalkSpeed is opt-in and always restores the value captured from the same Humanoid.
+local function releaseWalkSpeed(onlyHum)
+    local hum = walkHum
+    if hum and (not onlyHum or hum == onlyHum) then
+        if walkOriginal ~= nil and hum.Parent then
+            pcall(function() hum.WalkSpeed = walkOriginal end)
+        end
+        walkHum, walkOriginal = nil, nil
+    end
+end
+
+local function applyWalkSpeed()
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid") or nil
+    if not hum or hum.Health <= 0 then
+        releaseWalkSpeed()
+        return
+    end
+    if walkHum and walkHum ~= hum then releaseWalkSpeed(walkHum) end
+    if not state.speed then
+        releaseWalkSpeed(hum)
+        return
+    end
+    if walkHum ~= hum then
+        walkHum, walkOriginal = hum, hum.WalkSpeed
+    end
+    pcall(function() hum.WalkSpeed = state.walkSpeed end)
+end
+
+local function hook(p)
+    if p == LP or hooked[p] then return end
+    hooked[p] = true
+    bind(p.CharacterAdded, function(char)
+        for _ = 1, 30 do
+            if not alive then return end
+            if char.Parent and char:FindFirstChild("Head") then break end
+            task.wait(0.1)
+        end
+        if alive then pcall(apply, p) end
+    end)
+    bind(p.CharacterAppearanceLoaded, function()
+        if alive then pcall(apply, p) end
+    end)
+    bind(p.CharacterRemoving, function(c) pcall(strip, c) end)
+    pcall(strip, p.Character)
+    pcall(apply, p)
+end
+
+local function refresh()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then pcall(apply, p) end
+    end
+
+    -- Poll rather than caching BotRigs once: map changes can replace or rebuild the folder.
+    local currentBots = {}
+    local botFolder = workspace:FindFirstChild("BotRigs")
+    if botFolder then
+        for _, model in ipairs(botFolder:GetChildren()) do
+            if model:IsA("Model") and not Players:GetPlayerFromCharacter(model) then
+                pcall(applyBot, model)
+                currentBots[model] = true
+            end
+        end
+    end
+
+    -- Remove effects from rigs that despawned or moved out of BotRigs with the old map.
+    for model in pairs(trackedBots) do
+        if not currentBots[model] then pcall(strip, model) end
+    end
+    trackedBots = currentBots
+
+    -- tracers: one line per valid target, colored by team
+    if tracerFolder then
+        local targets = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character
+                and not (state.teamcheck and p.Team ~= nil and p.Team == LP.Team) then
+                targets[p.Character] = colorForTeam(p.Team)
+            end
+        end
+        for model in pairs(currentBots) do
+            local botTeam = teamOfBot(model)
+            if not (state.teamcheck and botTeam ~= nil and botTeam == LP.Team) then
+                targets[model] = colorForTeam(botTeam)
+            end
+        end
+        for model in pairs(tracers) do
+            if not targets[model] then
+                tracers[model]:Destroy()
+                tracers[model] = nil
+            end
+        end
+        if state.tracer then
+            for model, color in pairs(targets) do
+                local line = tracers[model]
+                if not line then
+                    line = make("Frame", {
+                        Name = "Tracer",
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Size = UDim2.fromOffset(0, 1),
+                        BackgroundTransparency = 0.15,
+                        BorderSizePixel = 0,
+                        Visible = false,
+                    }, tracerFolder)
+                    tracers[model] = line
+                end
+                line.BackgroundColor3 = color
+            end
+        end
+    end
+
+    pcall(applyWalkSpeed)
+end
+
+-- FPS optimizer: cuts client-side effect cost for war games. Reduce, never
+-- destroy: gameplay info effects (muzzle flash, tracers near you) stay inside
+-- the fight radius, only get thinner with distance and pause beyond it.
+-- Every changed property is captured in fpsSaved and restoreFps() puts the
+-- world back exactly (UNLOAD and any preset switch both restore).
+local fpsSaved, fpsSeen = {}, {}
+local fpsTouched = setmetatable({}, { __mode = "k" })
+local fpsAddedConn
+local FPS_FAR, FPS_OFF = 200, 80
+local POST_EFFECTS = {
+    BloomEffect = true, SunRaysEffect = true, BlurEffect = true,
+    ColorCorrectionEffect = true, DepthOfFieldEffect = true,
+}
+
+local function fpsRemember(inst, prop)
+    local key = tostring(inst) .. "|" .. prop
+    if fpsSeen[key] then return end
+    local ok, value = pcall(function() return inst[prop] end)
+    if not ok then return end
+    fpsSeen[key] = true
+    fpsSaved[#fpsSaved + 1] = { inst, prop, value }
+end
+
+local function restoreFps()
+    for _, entry in ipairs(fpsSaved) do
+        pcall(function() entry[1][entry[2]] = entry[3] end)
+    end
+    fpsSaved = {}
+    fpsSeen = {}
+    fpsTouched = setmetatable({}, { __mode = "k" })
+    if fpsAddedConn then
+        pcall(function() fpsAddedConn:Disconnect() end)
+        fpsAddedConn = nil
+    end
+end
+
+local function lpRootPos()
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    return root and root.Position or nil
+end
+
+local function inCharacter(inst)
+    local model = inst:FindFirstAncestorOfClass("Model")
+    return model ~= nil and model:FindFirstChildOfClass("Humanoid") ~= nil
+end
+
+local function effectDistance(inst)
+    local holder = inst.Parent
+    local pos
+    if holder and holder:IsA("Attachment") then
+        pos = holder.WorldPosition
+    elseif holder and holder:IsA("BasePart") then
+        pos = holder.Position
+    else
+        local model = inst:FindFirstAncestorOfClass("Model")
+        local part = model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart"))
+        pos = part and part.Position or nil
+    end
+    local root = lpRootPos()
+    if not pos or not root then return 0 end
+    return (pos - root).Magnitude
+end
+
+local function reduceEffect(inst)
+    if fpsTouched[inst] then return end
+    local ok = pcall(function()
+        local cls = inst.ClassName
+        if cls == "ParticleEmitter" then
+            local d = effectDistance(inst)
+            if d > FPS_FAR then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            elseif d > FPS_OFF then
+                fpsRemember(inst, "Rate")
+                inst.Rate = inst.Rate * 0.3
+                fpsRemember(inst, "LightEmission")
+                inst.LightEmission = inst.LightEmission * 0.5
+            else
+                fpsRemember(inst, "Rate")
+                inst.Rate = inst.Rate * 0.6
+                fpsRemember(inst, "LightEmission")
+                inst.LightEmission = inst.LightEmission * 0.7
+            end
+        elseif cls == "Beam" then
+            local d = effectDistance(inst)
+            if d > FPS_FAR then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            else
+                fpsRemember(inst, "Width0")
+                inst.Width0 = inst.Width0 * 0.5
+                fpsRemember(inst, "Width1")
+                inst.Width1 = inst.Width1 * 0.5
+            end
+        elseif cls == "Trail" then
+            if effectDistance(inst) > FPS_FAR then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            else
+                fpsRemember(inst, "LightEmission")
+                inst.LightEmission = inst.LightEmission * 0.5
+            end
+        elseif cls == "Fire" or cls == "Smoke" then
+            if effectDistance(inst) > FPS_OFF then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            end
+        elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
+            if effectDistance(inst) > FPS_OFF then
+                fpsRemember(inst, "Brightness")
+                inst.Brightness = inst.Brightness * 0.5
+                fpsRemember(inst, "Range")
+                inst.Range = inst.Range * 0.5
+            end
+        elseif cls == "Decal" or cls == "Texture" then
+            if effectDistance(inst) > FPS_OFF and not inCharacter(inst) then
+                fpsRemember(inst, "Transparency")
+                inst.Transparency = 1
+            end
+        end
+        -- BaseParts are deliberately never touched: hiding/anchoring far parts
+        -- ate vehicles, tanks and map details in Voxel Wars — gameplay info we
+        -- must keep (reduce-not-delete).
+        fpsTouched[inst] = true
+    end)
+    return ok
+end
+
+local function applyLightingBoost(level)
+    local light = game:GetService("Lighting")
+    fpsRemember(light, "GlobalShadows")
+    light.GlobalShadows = false
+    for _, d in ipairs(light:GetChildren()) do
+        if POST_EFFECTS[d.ClassName] then
+            fpsRemember(d, "Enabled")
+            d.Enabled = false
+        end
+    end
+    if level >= 2 then
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            fpsRemember(terrain, "Decoration")
+            terrain.Decoration = false
+        end
+    end
+end
+
+local function applyFps()
+    restoreFps()
+    local level = state.fpsLevel
+    if level <= 0 or not alive then return end
+    applyLightingBoost(level)
+    if level < 2 then return end
+    fpsAddedConn = bind(workspace.DescendantAdded, function(d)
+        pcall(reduceEffect, d)
+    end)
+    task.spawn(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if not alive or state.fpsLevel < 2 then return end
+            pcall(reduceEffect, d)
+        end
+    end)
+end
+
+local function fpsScan()
+    local counts = { p = 0, pa = 0, b = 0, ba = 0, l = 0, la = 0, d = 0 }
+    for _, d in ipairs(workspace:GetDescendants()) do
+        local cls = d.ClassName
+        if cls == "ParticleEmitter" then
+            counts.p = counts.p + 1
+            if d.Enabled then counts.pa = counts.pa + 1 end
+        elseif cls == "Beam" or cls == "Trail" then
+            counts.b = counts.b + 1
+            if d.Enabled then counts.ba = counts.ba + 1 end
+        elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
+            counts.l = counts.l + 1
+            if d.Enabled then counts.la = counts.la + 1 end
+        elseif cls == "Decal" or cls == "Texture" then
+            counts.d = counts.d + 1
+        end
+    end
+    return counts
+end
+
+-- Target lock + Autofire: client-side aim assist that reuses the same target
+-- rules as the ESP (nearest enemy, Team check honored). Target lock eases the
+-- camera onto the target's head; Autofire simulates a click at the head's
+-- screen position on a fixed cooldown, so the game's own fire rate still
+-- applies. Nothing game-owned is touched and there is nothing to restore.
+local aimLastFire = 0
+local FIRE_COOLDOWN = 0.3
+local VIM
+local aimOk, aimSvc = pcall(game.GetService, game, "VirtualInputManager")
+if aimOk then VIM = aimSvc end
+-- injected mouse events freeze touch controls on tablets (movement locks up
+-- and clicks never reach the weapon) — Autofire therefore only injects on
+-- devices that actually have a mouse
+local MOUSE_OK = UIS.MouseEnabled
+
+local function pickAimTarget()
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+    local bestPos, bestDist = nil, math.huge
+    local function consider(model, team)
+        if not model or not model.Parent then return end
+        if state.teamcheck and team ~= nil and team == LP.Team then return end
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+        if not hum or hum.Health <= 0 or not head then return end
+        local d = (head.Position - root.Position).Magnitude
+        if d < bestDist then
+            bestPos, bestDist = head.Position, d
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then consider(p.Character, p.Team) end
+    end
+    for model in pairs(trackedBots) do
+        consider(model, teamOfBot(model))
+    end
+    return bestPos
+end
+
+local function teardown()
+    saveConfig()
+    alive = false
+    state.speed = false
+    releaseWalkSpeed()
+    restoreFps()
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+    conns = {}
+    hooked = {}
+    for _, p in ipairs(Players:GetPlayers()) do pcall(strip, p.Character) end
+    for model in pairs(trackedBots) do pcall(strip, model) end
+    trackedBots = {}
+    tracers = {}
+    if gui then pcall(function() gui:Destroy() end) end
+    gui = nil
+    if env.NEWTJ_AURA_STOP == teardown then env.NEWTJ_AURA_STOP = nil end
+end
+
+local function make(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props) do obj[k] = v end
+    obj.Parent = parent
+    return obj
+end
+
+local function pop(scale)
+    tween(scale, { Scale = 0.94 }, POP_DOWN)
+    task.delay(0.06, function()
+        if alive and scale.Parent then tween(scale, { Scale = 1 }, POP_UP) end
+    end)
+end
+
+local function buildMenu()
+    gui = make("ScreenGui", {
+        Name = MENU,
+        ResetOnSpawn = false,
+        DisplayOrder = 999,
+        IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    }, nil)
+
+    local mounted = false
+    for _, parent in ipairs(guiParents()) do
+        local ok = pcall(function() gui.Parent = parent end)
+        if ok and gui.Parent == parent then mounted = true; break end
+    end
+    if not mounted then
+        gui:Destroy()
+        gui = nil
+        warn("[NEWTJ] menu: no GUI parent available, ESP runs without menu")
+        return
+    end
+
+    tracerFolder = make("Frame", {
+        Name = "Tracers",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 1, 0),
+    }, gui)
+
+    local homeY = 64
+    local main = make("Frame", {
+        Name = "Main",
+        Position = UDim2.fromOffset(12, homeY - 16),
+        Size = UDim2.fromOffset(PANEL_W, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundColor3 = BG_COLOR,
+        BackgroundTransparency = 0.04,
+        BorderSizePixel = 0,
+    }, gui)
+    make("UICorner", { CornerRadius = UDim.new(0, 11) }, main)
+    make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.25 }, main)
+    make("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, main)
+
+    -- title bar (drag handle)
+    local titleBar = make("Frame", {
+        Name = "TitleBar",
+        LayoutOrder = 1,
+        Size = UDim2.new(1, 0, 0, HEADER_H),
+        BackgroundTransparency = 1,
+    }, main)
+    local titleAccent = make("Frame", {
+        Position = UDim2.fromOffset(9, 8),
+        Size = UDim2.fromOffset(3, 14),
+        BackgroundColor3 = ON_COLOR,
+        BorderSizePixel = 0,
+    }, titleBar)
+    make("UICorner", { CornerRadius = UDim.new(0, 2) }, titleAccent)
+    make("TextLabel", {
+        Name = "Title",
+        Position = UDim2.new(0, 18, 0, 0),
+        Size = UDim2.new(1, -52, 1, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextColor3 = Color3.new(1, 1, 1),
+        Text = "NEWTJ  /  ESP",
+    }, titleBar)
+    local minBtn = make("TextButton", {
+        Name = "Minimize",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.fromOffset(32, 28),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        TextSize = 18,
+        TextColor3 = MUTED_COLOR,
+        Text = "−",
+    }, titleBar)
+
+    -- body
+    local body = make("Frame", {
+        Name = "Body",
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+    }, main)
+    make("UIPadding", {
+        PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
+        PaddingTop = UDim.new(0, 1), PaddingBottom = UDim.new(0, 6),
+    }, body)
+    make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+
+    -- war-game tabs: combat controls, movement, performance — one screen each
+    local tabBar = make("Frame", {
+        Name = "Tabs",
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+    }, main)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 3),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, tabBar)
+    local pages, tabButtons = {}, {}
+    local TAB_DEFS = {
+        { id = "combat", label = "COMBAT" },
+        { id = "move", label = "MOVE" },
+        { id = "fps", label = "FPS" },
+        { id = "sys", label = "SYS" },
+    }
+    for index, def in ipairs(TAB_DEFS) do
+        local page = make("Frame", {
+            Name = def.id,
+            LayoutOrder = index,
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+        }, body)
+        make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, page)
+        pages[def.id] = page
+        local tab = make("TextButton", {
+            Name = "Tab" .. def.label,
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #TAB_DEFS, -2 * (#TAB_DEFS - 1) / #TAB_DEFS, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextColor3 = MUTED_COLOR,
+            Text = def.label,
+        }, tabBar)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, tab)
+        tabButtons[def.id] = tab
+    end
+    local combatPg, movePg, fpsPg = pages.combat, pages.move, pages.fps
+    local function selectTab(id)
+        for tabId, page in pairs(pages) do
+            page.Visible = tabId == id
+        end
+        for tabId, tab in pairs(tabButtons) do
+            local selected = tabId == id
+            tab.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            tab.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+    end
+    for tabId, tab in pairs(tabButtons) do
+        bind(tab.Activated, function() selectTab(tabId) end)
+    end
+    selectTab("combat")
+
+    local function makeButton(name, order, height, parent)
+        local btn = make("TextButton", {
+            Name = name,
+            LayoutOrder = order,
+            Size = UDim2.new(1, 0, 0, height or ROW_H),
+            AutoButtonColor = false,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 13,
+            TextColor3 = Color3.new(1, 1, 1),
+        }, parent or body)
+        make("UICorner", { CornerRadius = UDim.new(0, 7) }, btn)
+        make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.65 }, btn)
+        local scale = make("UIScale", {}, btn)
+        return btn, scale
+    end
+
+    local paintSpeeds
+    local function addToggle(order, label, key, parent)
+        local btn, scale = makeButton(key, order, nil, parent)
+        local function paint(instant)
+            local on = state[key]
+            local detail
+            if key == "speed" then
+                detail = on and tostring(state.walkSpeed) or "OFF"
+            elseif key == "fire" and not MOUSE_OK then
+                detail = "N/A"
+            else
+                detail = on and "ON" or "OFF"
+            end
+            btn.Text = label .. "   " .. detail
+            local col = on and ON_COLOR or OFF_COLOR
+            if instant then btn.BackgroundColor3 = col else tween(btn, { BackgroundColor3 = col }, FAST) end
+        end
+        paint(true)
+        bind(btn.Activated, function()
+            state[key] = not state[key]
+            saveConfig()
+            paint(false)
+            pop(scale)
+            if key == "speed" then
+                pcall(applyWalkSpeed)
+                if paintSpeeds then paintSpeeds() end
+            end
+            task.spawn(function() pcall(refresh) end)
+        end)
+        return paint
+    end
+
+    local togglePaints = {}
+    togglePaints.aura = addToggle(1, "Aura", "aura", combatPg)
+    togglePaints.name = addToggle(2, "Name", "name", combatPg)
+    togglePaints.dist = addToggle(3, "Distance", "dist", combatPg)
+    togglePaints.box = addToggle(4, "Box", "box", combatPg)
+    togglePaints.tracer = addToggle(5, "Tracer", "tracer", combatPg)
+    togglePaints.teamcheck = addToggle(6, "Team check", "teamcheck", combatPg)
+    togglePaints.hitbox = addToggle(7, "Hitbox", "hitbox", combatPg)
+    togglePaints.aim = addToggle(8, "Target lock", "aim", combatPg)
+    togglePaints.fire = addToggle(9, "Autofire", "fire", combatPg)
+    togglePaints.speed = addToggle(1, "Walk speed", "speed", movePg)
+    local speedPaint = togglePaints.speed
+
+    local speeds = make("Frame", {
+        Name = "SpeedPresets",
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, movePg)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, speeds)
+    local speedButtons = {}
+    paintSpeeds = function()
+        for value, btn in pairs(speedButtons) do
+            local selected = state.speed and value == state.walkSpeed
+            btn.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            btn.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+    end
+    for index, value in ipairs(SPEED_VALUES) do
+        local btn = make("TextButton", {
+            Name = "Speed" .. tostring(value),
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #SPEED_VALUES, -2 * (#SPEED_VALUES - 1) / #SPEED_VALUES, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextColor3 = MUTED_COLOR,
+            Text = tostring(value),
+        }, speeds)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+        speedButtons[value] = btn
+        bind(btn.Activated, function()
+            state.walkSpeed = value
+            state.speed = true
+            saveConfig()
+            speedPaint(false)
+            paintSpeeds()
+            pcall(applyWalkSpeed)
+        end)
+    end
+    paintSpeeds()
+
+    -- walk speed slider, live drag updates the value and applies it at once
+    local sliderRow = make("Frame", {
+        Name = "SpeedSlider",
+        LayoutOrder = 3,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, movePg)
+    local track = make("Frame", {
+        Name = "Track",
+        Position = UDim2.new(0, 4, 0.5, -3),
+        Size = UDim2.new(1, -8, 0, 6),
+        BackgroundColor3 = STROKE_COLOR,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+    }, sliderRow)
+    make("UICorner", { CornerRadius = UDim.new(0, 3) }, track)
+    local fill = make("Frame", {
+        Name = "Fill",
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = ON_COLOR,
+        BorderSizePixel = 0,
+    }, track)
+    make("UICorner", { CornerRadius = UDim.new(0, 3) }, fill)
+    local knob = make("Frame", {
+        Name = "Knob",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, track)
+    make("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+    make("UIStroke", { Color = ON_COLOR, Thickness = 1.5, Transparency = 0.2 }, knob)
+
+    local function paintSlider()
+        local ratio = math.clamp((state.walkSpeed - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN), 0, 1)
+        fill.Size = UDim2.new(ratio, 0, 1, 0)
+        knob.Position = UDim2.new(ratio, 0, 0.5, 0)
+    end
+    local function setSliderFromRatio(ratio)
+        ratio = math.clamp(ratio, 0, 1)
+        state.walkSpeed = math.floor(SLIDER_MIN + ratio * (SLIDER_MAX - SLIDER_MIN) + 0.5)
+        state.speed = true
+        saveConfig()
+        paintSlider()
+        speedPaint(true)
+        paintSpeeds()
+        pcall(applyWalkSpeed)
+    end
+    paintSlider()
+    local sliding = false
+    local function sliderInput(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        sliding = true
+        local width = math.max(1, track.AbsoluteSize.X)
+        setSliderFromRatio((input.Position.X - track.AbsolutePosition.X) / width)
+    end
+    bind(track.InputBegan, sliderInput)
+    bind(knob.InputBegan, sliderInput)
+    bind(UIS.InputChanged, function(input)
+        if not sliding then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local width = math.max(1, track.AbsoluteSize.X)
+        setSliderFromRatio((input.Position.X - track.AbsolutePosition.X) / width)
+    end)
+    bind(UIS.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = false
+        end
+    end)
+
+    -- FPS scan: one-tap effect census (Particles / Beams+Trails / Lights / Decals)
+    local scanBtn, scanScale = makeButton("FPS scan", 1, 28, fpsPg)
+    scanBtn.BackgroundColor3 = BG_COLOR
+    scanBtn.TextSize = 10
+    scanBtn.Text = "FPS scan — active/total"
+    bind(scanBtn.Activated, function()
+        pop(scanScale)
+        scanBtn.Text = "Scanning..."
+        task.spawn(function()
+            local ok, c = pcall(fpsScan)
+            if ok then
+                scanBtn.Text = string.format("P:%d/%d B:%d/%d L:%d/%d D:%d",
+                    c.pa, c.p, c.ba, c.b, c.la, c.l, c.d)
+            else
+                scanBtn.Text = "Scan failed"
+            end
+        end)
+    end)
+
+    -- FPS presets: Max = everything, Balanced = lighting only, Off = restore all
+    local fpsRow = make("Frame", {
+        Name = "FpsPresets",
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, fpsPg)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, fpsRow)
+    local FPS_PRESETS = { { 2, "Max" }, { 1, "Balanced" }, { 0, "Off" } }
+    local fpsButtons = {}
+    local paintFps = function()
+        for value, btn in pairs(fpsButtons) do
+            local selected = value == state.fpsLevel
+            btn.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            btn.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+    end
+    for index, preset in ipairs(FPS_PRESETS) do
+        local value, label = preset[1], preset[2]
+        local btn = make("TextButton", {
+            Name = "Fps" .. label,
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #FPS_PRESETS, -2 * (#FPS_PRESETS - 1) / #FPS_PRESETS, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextColor3 = MUTED_COLOR,
+            Text = label,
+        }, fpsRow)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+        fpsButtons[value] = btn
+        bind(btn.Activated, function()
+            state.fpsLevel = value
+            saveConfig()
+            pcall(applyFps)
+            paintFps()
+        end)
+    end
+    paintFps()
+
+    local unload, unloadScale = makeButton("Unload", 4)
+    unload.BackgroundColor3 = UNLOAD_COLOR
+    unload.Text = "UNLOAD"
+    bind(unload.Activated, function()
+        pop(unloadScale)
+        teardown()
+    end)
+
+    -- floating quick toggles: Target lock + Hitbox live on the play field,
+-- draggable anywhere, a tap (not a drag) flips them; they stay usable
+-- while the menu is minimized
+    local floaters = {}
+    local function paintFloaters()
+        for key, btn in pairs(floaters) do
+            local on = state[key]
+            btn.BackgroundColor3 = on and ON_COLOR or BG_COLOR
+            btn.TextColor3 = on and Color3.new(1, 1, 1) or MUTED_COLOR
+            btn.BackgroundTransparency = on and 0.15 or 0.5
+        end
+    end
+    local FLOATER_DEFS = {
+        { key = "aim", label = "TL", y = -66 },
+        { key = "hitbox", label = "HB", y = -10 },
+    }
+    for _, def in ipairs(FLOATER_DEFS) do
+        local btn = make("TextButton", {
+            Name = "Float" .. def.label,
+            Position = UDim2.new(1, -58, 0.5, def.y),
+            Size = UDim2.fromOffset(46, 46),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BackgroundTransparency = 0.5,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 13,
+            TextColor3 = MUTED_COLOR,
+            Text = def.label,
+        }, gui)
+        make("UICorner", { CornerRadius = UDim.new(1, 0) }, btn)
+        make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.4 }, btn)
+        floaters[def.key] = btn
+        local dragging, dragStart, startPos, moved = false, nil, nil, false
+        bind(btn.InputBegan, function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging, dragStart, startPos, moved = true, input.Position, btn.Position, false
+            end
+        end)
+        bind(UIS.InputChanged, function(input)
+            if not dragging then return end
+            if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                and input.UserInputType ~= Enum.UserInputType.Touch then return end
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+            local d = input.Position - dragStart
+            if d.Magnitude > 8 then moved = true end
+            local absX = startPos.X.Scale * vp.X + startPos.X.Offset + d.X
+            local absY = startPos.Y.Scale * vp.Y + startPos.Y.Offset + d.Y
+            absX = math.clamp(absX, 4, math.max(4, vp.X - 50))
+            absY = math.clamp(absY, 4, math.max(4, vp.Y - 50))
+            btn.Position = UDim2.fromOffset(absX, absY)
+        end)
+        bind(UIS.InputEnded, function(input)
+            if not dragging then return end
+            if input.UserInputType ~= Enum.UserInputType.MouseButton1
+                and input.UserInputType ~= Enum.UserInputType.Touch then return end
+            dragging = false
+            if moved then return end
+            state[def.key] = not state[def.key]
+            saveConfig()
+            paintFloaters()
+            local paint = togglePaints[def.key]
+            if paint then paint(false) end
+            task.spawn(function() pcall(refresh) end)
+        end)
+    end
+    paintFloaters()
+
+    -- SYS tab: three setting profiles — SAVE writes the current setup into a
+-- slot, LOAD restores it (speed, FPS preset and every toggle repaint live)
+    local sysPg = pages.sys
+    local PROFILE_SLOTS = { "P1", "P2", "P3" }
+    local PROFILE_KEYS = {
+        "aura", "name", "dist", "box", "tracer", "teamcheck", "hitbox",
+        "aim", "fire", "speed", "walkSpeed", "fpsLevel",
+    }
+    local function profileSnapshot()
+        local snap = {}
+        for _, key in ipairs(PROFILE_KEYS) do
+            snap[key] = state[key]
+        end
+        return snap
+    end
+    local function applySnapshot(snap)
+        for _, key in ipairs(PROFILE_KEYS) do
+            if snap[key] ~= nil then state[key] = snap[key] end
+        end
+        saveConfig()
+        pcall(applyWalkSpeed)
+        pcall(applyFps)
+        for _, paint in pairs(togglePaints) do paint(true) end
+        paintSpeeds()
+        paintFps()
+        paintFloaters()
+        task.spawn(function() pcall(refresh) end)
+    end
+    local activeLabel = make("TextLabel", {
+        Name = "ActiveProfile",
+        LayoutOrder = 1,
+        Size = UDim2.new(1, 0, 0, 22),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham,
+        TextSize = 11,
+        TextColor3 = MUTED_COLOR,
+        Text = "Profile: -",
+    }, sysPg)
+    local saveRow = make("Frame", {
+        Name = "ProfileSave",
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, sysPg)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, saveRow)
+    local loadRow = make("Frame", {
+        Name = "ProfileLoad",
+        LayoutOrder = 3,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, sysPg)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, loadRow)
+    local loadButtons = {}
+    local function activeProfile()
+        return type(env.NEWTJ_ACTIVE_PROFILE) == "string" and env.NEWTJ_ACTIVE_PROFILE or ""
+    end
+    local function paintProfiles()
+        for slot, btn in pairs(loadButtons) do
+            local selected = slot == activeProfile()
+            btn.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            btn.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+        activeLabel.Text = "Profile: " .. (activeProfile() ~= "" and activeProfile() or "-")
+    end
+    for index, slot in ipairs(PROFILE_SLOTS) do
+        local saveBtn = make("TextButton", {
+            Name = "Save" .. slot,
+            LayoutOrder = index,
+            Size = UDim2.new(1 / 3, -4 / 3, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextColor3 = MUTED_COLOR,
+            Text = "SAVE " .. slot,
+        }, saveRow)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, saveBtn)
+        bind(saveBtn.Activated, function()
+            env.NEWTJ_PROFILES = type(env.NEWTJ_PROFILES) == "table" and env.NEWTJ_PROFILES or {}
+            env.NEWTJ_PROFILES[slot] = profileSnapshot()
+            env.NEWTJ_ACTIVE_PROFILE = slot
+            saveConfig()
+            paintProfiles()
+        end)
+        local loadBtn = make("TextButton", {
+            Name = "Load" .. slot,
+            LayoutOrder = index,
+            Size = UDim2.new(1 / 3, -4 / 3, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextColor3 = MUTED_COLOR,
+            Text = slot,
+        }, loadRow)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, loadBtn)
+        loadButtons[slot] = loadBtn
+        bind(loadBtn.Activated, function()
+            local profiles = env.NEWTJ_PROFILES
+            if type(profiles) ~= "table" or type(profiles[slot]) ~= "table" then return end
+            applySnapshot(profiles[slot])
+            env.NEWTJ_ACTIVE_PROFILE = slot
+            paintProfiles()
+        end)
+    end
+    paintProfiles()
+
+    -- minimize
+    bind(minBtn.Activated, function()
+        body.Visible = not body.Visible
+        minBtn.Text = body.Visible and "-" or "+"
+    end)
+
+    -- drag (mouse + touch), kept on-screen
+    local dragging, dragStart, startPos = false, nil, nil
+    bind(titleBar.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, dragStart, startPos = true, input.Position, main.Position
+        end
+    end)
+    bind(UIS.InputChanged, function(input)
+        if not dragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local d = input.Position - dragStart
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local x = math.clamp(startPos.X.Offset + d.X, 0, math.max(0, vp.X - main.AbsoluteSize.X))
+        local y = math.clamp(startPos.Y.Offset + d.Y, 0, math.max(0, vp.Y - HEADER_H))
+        main.Position = UDim2.new(startPos.X.Scale, x, startPos.Y.Scale, y)
+    end)
+    bind(UIS.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    -- open animation
+    tween(main, { Position = UDim2.fromOffset(12, homeY) }, OPEN)
+end
+
+env.NEWTJ_AURA_STOP = teardown
+
+loadConfig()
+removeOldMenus()
+local okMenu, errMenu = pcall(buildMenu)
+if not okMenu then warn("[NEWTJ] menu error: " .. tostring(errMenu)) end
+
+bind(Players.PlayerAdded, function(p) pcall(hook, p) end)
+bind(Players.PlayerRemoving, function(p)
+    pcall(strip, p.Character)
+    hooked[p] = nil
+end)
+for _, p in ipairs(Players:GetPlayers()) do pcall(hook, p) end
+
+task.spawn(function()
+    while alive do
+        pcall(refresh)
+        task.wait(0.25)
+    end
+end)
+
+-- enforce speed every frame: games whose sprint scripts rewrite WalkSpeed
+-- each frame win against the 0.25s refresh loop
+bind(RunService.RenderStepped, function()
+    if alive and state.speed then pcall(applyWalkSpeed) end
+end)
+
+-- re-apply the saved FPS preset after a re-execute
+if state.fpsLevel and state.fpsLevel > 0 then pcall(applyFps) end
+
+-- aim assist loop: lock the camera onto the nearest valid target's head and,
+-- with Autofire on, click at its screen position on the fixed cooldown
+bind(RunService.RenderStepped, function()
+    if not alive or not (state.aim or state.fire) then return end
+    local headPos = pickAimTarget()
+    if not headPos then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    if state.aim then
+        local want = CFrame.lookAt(cam.CFrame.Position, headPos)
+        cam.CFrame = cam.CFrame:Lerp(want, 0.25)
+    end
+    if state.fire and VIM and MOUSE_OK then
+        local now = os.clock()
+        if now - aimLastFire >= FIRE_COOLDOWN then
+            local pos = cam:WorldToViewportPoint(headPos)
+            if pos.Z > 0 then
+                aimLastFire = now
+                pcall(function()
+                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+                end)
+            end
+        end
+    end
+end)
+
+-- tracer drawing loop: bottom-center of the screen to each target's head
+bind(RunService.RenderStepped, function()
+    if not alive or not tracerFolder then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    for model, line in pairs(tracers) do
+        local visible = false
+        if state.tracer and line.Parent and model.Parent then
+            local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+            if head then
+                local pos = cam:WorldToViewportPoint(head.Position)
+                if pos.Z > 0 then
+                    local origin = Vector2.new(vp.X / 2, vp.Y)
+                    local d = Vector2.new(pos.X, pos.Y) - origin
+                    if d.Magnitude > 4 then
+                        visible = true
+                        line.Size = UDim2.fromOffset(d.Magnitude, 1)
+                        line.Position = UDim2.fromOffset((origin.X + pos.X) / 2, (origin.Y + pos.Y) / 2)
+                        line.Rotation = math.deg(math.atan2(d.Y, d.X))
+                    end
+                end
+            end
+        end
+        line.Visible = visible
+    end
+end)
+
+print("[NEWTJ] Team ESP + menu loaded. Stop: getgenv().NEWTJ_AURA_STOP()")

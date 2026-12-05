@@ -1121,6 +1121,11 @@ local function buildMenu()
             btn.BackgroundTransparency = on and 0.15 or 0.5
         end
     end
+    local function saveFloaterPos(key, btn)
+        env.NEWTJ_FLOATERS = type(env.NEWTJ_FLOATERS) == "table" and env.NEWTJ_FLOATERS or {}
+        local p = btn.Position
+        env.NEWTJ_FLOATERS[key] = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
+    end
     local FLOATER_DEFS = {
         { key = "aim", label = "TL", y = -66 },
         { key = "hitbox", label = "HB", y = -10 },
@@ -1142,6 +1147,10 @@ local function buildMenu()
         make("UICorner", { CornerRadius = UDim.new(1, 0) }, btn)
         make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.4 }, btn)
         floaters[def.key] = btn
+        local savedPos = type(env.NEWTJ_FLOATERS) == "table" and env.NEWTJ_FLOATERS[def.key]
+        if type(savedPos) == "table" and #savedPos == 4 then
+            btn.Position = UDim2.new(savedPos[1], savedPos[2], savedPos[3], savedPos[4])
+        end
         local dragging, dragStart, startPos, moved = false, nil, nil, false
         bind(btn.InputBegan, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -1168,7 +1177,10 @@ local function buildMenu()
             if input.UserInputType ~= Enum.UserInputType.MouseButton1
                 and input.UserInputType ~= Enum.UserInputType.Touch then return end
             dragging = false
-            if moved then return end
+            if moved then
+                saveFloaterPos(def.key, btn)
+                return
+            end
             state[def.key] = not state[def.key]
             saveConfig()
             paintFloaters()
