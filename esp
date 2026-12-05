@@ -1719,6 +1719,12 @@ bind(RunService.RenderStepped, function(dt)
         return
     end
     if aimMode ~= "infantry" or not (state.aim or state.fire) then return end
+    -- Equipped weapons are parented to the character. Ignore launchers in the backpack.
+    local character = LP.Character
+    if character and character:FindFirstChild("AALauncher") then
+        aimCurrent = nil
+        return
+    end
     local headPos = pickAimTarget()
     if not headPos then return end
     local cam = workspace.CurrentCamera
