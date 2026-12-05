@@ -56,6 +56,7 @@ env.NEWTJ_AURA_STOP = nil
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
     teamcheck = false, hitbox = false, aim = false, fire = false,
     speed = false, walkSpeed = 50, fpsLevel = 0,
+    followAim = true, aimFov = 25,
     floaters = false, floatLock = false }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
@@ -70,6 +71,7 @@ local function saveConfig()
         box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
         hitbox = state.hitbox, aim = state.aim, fire = state.fire,
         speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
+        followAim = state.followAim, aimFov = state.aimFov,
         floaters = state.floaters, floatLock = state.floatLock,
     }
 end
@@ -645,10 +647,21 @@ if aimOk then VIM = aimSvc end
 -- devices that actually have a mouse
 local MOUSE_OK = UIS.MouseEnabled
 
--- the lock keeps its target until that target dies, despawns or turns into
--- a teammate — the moment that happens the lock cancels and the nearest
--- valid target takes over (no flickering between two equal targets)
+-- follow-aim: the lock prefers whatever sits closest to the CENTER of the
+-- screen (what you are actually aiming at) inside the FOV cone, so a near
+-- enemy standing behind you can never steal the lock from the distant one
+-- that is shooting you. Hysteresis: the current lock only yields when another
+-- target is clearly more centered (half its angle), preventing flicker.
 local aimCurrent = nil
+
+local function aimAngleTo(headPos)
+    local cam = workspace.CurrentCamera
+    if not cam then return 180 end
+    local dir = headPos - cam.CFrame.Position
+    if dir.Magnitude < 0.001 then return 0 end
+    local dot = dir.Unit:Dot(cam.CFrame.LookVector)
+    return math.deg(math.acos(math.clamp(dot, -1, 1)))
+end
 
 local function aimTargetAlive(model)
     if not model or not model.Parent then return false end
@@ -668,15 +681,29 @@ local function aimTargetAlive(model)
 end
 
 local function pickAimTarget()
-    if aimTargetAlive(aimCurrent) then
+    local follow = state.followAim
+    local fov = state.aimFov or 25
+
+    if aimTargetAlive(aimCurrent) and not follow then
         local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
-        return head and head.Position or nil
+        if head then return head.Position end
     end
-    aimCurrent = nil
+
+    local currentPos, currentScore
+    if follow and aimTargetAlive(aimCurrent) then
+        local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
+        if head then
+            local angle = aimAngleTo(head.Position)
+            if angle <= fov then
+                currentPos, currentScore = head.Position, angle
+            end
+        end
+    end
+
     local char = LP.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if not root then return nil end
-    local best, bestDist = nil, math.huge
+    local best, bestDist, bestAngle = nil, math.huge, math.huge
     local function consider(model, team)
         if not model or not model.Parent then return end
         if state.teamcheck and team ~= nil and team == LP.Team then return end
@@ -684,7 +711,13 @@ local function pickAimTarget()
         local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
         if not hum or hum.Health <= 0 or not head then return end
         local d = (head.Position - root.Position).Magnitude
-        if d < bestDist then
+        if follow then
+            local angle = aimAngleTo(head.Position)
+            if angle > fov then return end
+            if angle < bestAngle then
+                best, bestAngle, bestDist = model, angle, d
+            end
+        elseif d < bestDist then
             best, bestDist = model, d
         end
     end
@@ -694,6 +727,13 @@ local function pickAimTarget()
     for model in pairs(trackedBots) do
         consider(model, teamOfBot(model))
     end
+
+    if follow then
+        if best and currentScore and currentScore <= bestAngle * 2 then
+            return currentPos
+        end
+    end
+
     aimCurrent = best
     if not best then return nil end
     local head = best:FindFirstChild("Head") or best:FindFirstChild("HumanoidRootPart")
@@ -910,6 +950,8 @@ local function buildMenu()
             local detail
             if key == "speed" then
                 detail = on and tostring(state.walkSpeed) or "OFF"
+            elseif key == "followAim" then
+                detail = on and (tostring(state.aimFov) .. "°") or "OFF"
             elseif key == "fire" and not MOUSE_OK then
                 detail = "N/A"
             else
@@ -946,7 +988,8 @@ local function buildMenu()
     togglePaints.hitbox = addToggle(7, "Hitbox", "hitbox", combatPg)
     togglePaints.aim = addToggle(8, "Target lock", "aim", combatPg)
     togglePaints.fire = addToggle(9, "Autofire", "fire", combatPg)
-    togglePaints.floaters = addToggle(10, "Float buttons", "floaters", combatPg)
+    togglePaints.followAim = addToggle(10, "Follow aim", "followAim", combatPg)
+    togglePaints.floaters = addToggle(12, "Float buttons", "floaters", combatPg)
     togglePaints.speed = addToggle(1, "Walk speed", "speed", movePg)
     local speedPaint = togglePaints.speed
 
@@ -1069,6 +1112,77 @@ local function buildMenu()
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
             sliding = false
+        end
+    end)
+
+    -- aim FOV slider: width of the follow-aim cone in degrees
+    local fovRow = make("Frame", {
+        Name = "AimFovSlider",
+        LayoutOrder = 11,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, combatPg)
+    local fovTrack = make("Frame", {
+        Name = "Track",
+        Position = UDim2.new(0, 4, 0.5, -3),
+        Size = UDim2.new(1, -8, 0, 6),
+        BackgroundColor3 = STROKE_COLOR,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+    }, fovRow)
+    make("UICorner", { CornerRadius = UDim.new(0, 3) }, fovTrack)
+    local fovFill = make("Frame", {
+        Name = "Fill",
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = ON_COLOR,
+        BorderSizePixel = 0,
+    }, fovTrack)
+    make("UICorner", { CornerRadius = UDim.new(0, 3) }, fovFill)
+    local fovKnob = make("Frame", {
+        Name = "Knob",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+    }, fovTrack)
+    make("UICorner", { CornerRadius = UDim.new(1, 0) }, fovKnob)
+    local FOV_MIN, FOV_MAX = 5, 90
+    local function paintFovSlider()
+        local ratio = math.clamp(((state.aimFov or 25) - FOV_MIN) / (FOV_MAX - FOV_MIN), 0, 1)
+        fovFill.Size = UDim2.new(ratio, 0, 1, 0)
+        fovKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
+    end
+    local function setFovFromRatio(ratio)
+        ratio = math.clamp(ratio, 0, 1)
+        state.aimFov = math.floor(FOV_MIN + ratio * (FOV_MAX - FOV_MIN) + 0.5)
+        saveConfig()
+        paintFovSlider()
+        if togglePaints.followAim then togglePaints.followAim(true) end
+    end
+    paintFovSlider()
+    local fovSliding = false
+    local function fovInput(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        fovSliding = true
+        local width = math.max(1, fovTrack.AbsoluteSize.X)
+        setFovFromRatio((input.Position.X - fovTrack.AbsolutePosition.X) / width)
+    end
+    bind(fovTrack.InputBegan, fovInput)
+    bind(fovKnob.InputBegan, fovInput)
+    bind(UIS.InputChanged, function(input)
+        if not fovSliding then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local width = math.max(1, fovTrack.AbsoluteSize.X)
+        setFovFromRatio((input.Position.X - fovTrack.AbsolutePosition.X) / width)
+    end)
+    bind(UIS.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            fovSliding = false
         end
     end)
 
@@ -1248,7 +1362,7 @@ local function buildMenu()
     local PROFILE_SLOTS = { "P1", "P2", "P3" }
     local PROFILE_KEYS = {
         "aura", "name", "dist", "box", "tracer", "teamcheck", "hitbox",
-        "aim", "fire", "speed", "walkSpeed", "fpsLevel",
+        "aim", "fire", "followAim", "aimFov", "speed", "walkSpeed", "fpsLevel",
     }
     local function profileSnapshot()
         local snap = {}
@@ -1267,6 +1381,7 @@ local function buildMenu()
         for _, paint in pairs(togglePaints) do paint(true) end
         paintSpeeds()
         paintFps()
+        paintFovSlider()
         paintFloaters()
         task.spawn(function() pcall(refresh) end)
     end
