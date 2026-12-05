@@ -1082,6 +1082,50 @@ local function buildMenu()
         pop(airSpeedScale)
     end)
 
+    local airTelemetry = make("TextLabel", {
+        Name = "AirTelemetry",
+        LayoutOrder = 15,
+        Size = UDim2.new(1, 0, 0, 30),
+        BackgroundTransparency = 1,
+        TextColor3 = MUTED_COLOR,
+        TextSize = 11,
+        Text = "Vehicle feed: waiting for events",
+        Visible = false,
+    }, aimPg)
+    local poseUpdates, trackUpdates = 0, 0
+    task.spawn(function()
+        local storage = game:GetService("ReplicatedStorage")
+        local vehicles = storage:WaitForChild("Vehicles", 10)
+        local remotes = vehicles and vehicles:WaitForChild("Remotes", 10)
+        local poses = remotes and remotes:WaitForChild("VehiclePoses", 5)
+        local tracks = remotes and remotes:WaitForChild("AAOrdnanceTrack", 5)
+        if not alive then return end
+
+        local hasPoses = poses and (poses:IsA("RemoteEvent") or poses:IsA("UnreliableRemoteEvent"))
+        local hasTracks = tracks and (tracks:IsA("RemoteEvent") or tracks:IsA("UnreliableRemoteEvent"))
+        if hasPoses then
+            bind(poses.OnClientEvent, function()
+                if aimMode == "antiAir" then poseUpdates += 1 end
+            end)
+        end
+        if hasTracks then
+            bind(tracks.OnClientEvent, function()
+                if aimMode == "antiAir" then trackUpdates += 1 end
+            end)
+        end
+
+        local function paintTelemetry()
+            if not airTelemetry.Visible then return end
+            local poseText = hasPoses and tostring(poseUpdates) or "N/A"
+            local trackText = hasTracks and tostring(trackUpdates) or "N/A"
+            airTelemetry.Text = "Vehicle updates: " .. poseText .. "   |   AA track: " .. trackText
+        end
+        while alive do
+            paintTelemetry()
+            task.wait(0.5)
+        end
+    end)
+
     for index, mode in ipairs(lockModes) do
         local button = makeButton(mode.label, index, 44, lockModeRow)
         button.Size = UDim2.new(1 / 3, -2, 1, 0)
@@ -1094,6 +1138,7 @@ local function buildMenu()
             aimCurrent = nil
             airTouch, airDelta = nil, Vector2.zero
             airSpeedButton.Visible = aimMode == "antiAir"
+            airTelemetry.Visible = aimMode == "antiAir"
             lockModeHelp.Text = lockModeHints[aimMode]
             for id, modeButton in pairs(lockModeButtons) do
                 modeButton.BackgroundColor3 = id == aimMode and ON_COLOR or OFF_COLOR
