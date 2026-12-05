@@ -656,6 +656,7 @@ local MOUSE_OK = UIS.MouseEnabled
 -- that is shooting you. Hysteresis: the current lock only yields when another
 -- target is clearly more centered (half its angle), preventing flicker.
 local aimCurrent = nil
+local aimMode = "infantry"
 local LOCK_SWITCH_MARGIN = 1.5
 local LOCK_DEADZONE = math.rad(0.12)
 local LOCK_RESPONSE = -60 * math.log(0.75)
@@ -1017,6 +1018,55 @@ local function buildMenu()
     togglePaints.aim = addToggle(1, "Target lock", "aim", aimPg)
     togglePaints.fire = addToggle(2, "Autofire", "fire", aimPg)
     togglePaints.followAim = addToggle(3, "Follow aim", "followAim", aimPg)
+
+    local lockModes = {
+        { id = "infantry", label = "INFANTRY" },
+        { id = "antiAir", label = "ANTI-AIR" },
+        { id = "javelin", label = "JAVELIN" },
+    }
+    local lockModeRow = make("Frame", {
+        Name = "LockModes",
+        LayoutOrder = 12,
+        Size = UDim2.new(1, 0, 0, 44),
+        BackgroundTransparency = 1,
+    }, aimPg)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 3),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, lockModeRow)
+    local lockModeButtons = {}
+    local lockModeHelp = make("TextLabel", {
+        Name = "LockModeHelp",
+        LayoutOrder = 13,
+        Size = UDim2.new(1, 0, 0, 32),
+        BackgroundTransparency = 1,
+        TextColor3 = MUTED_COLOR,
+        TextSize = 12,
+        TextWrapped = true,
+        Text = "Script target lock: infantry",
+    }, aimPg)
+    local lockModeHints = {
+        infantry = "Script target lock: infantry",
+        antiAir = "Enemy aircraft only. Wait for the game's LOCKED indicator.",
+        javelin = "Enemy ground vehicles only. Wait for the game's LOCKED indicator.",
+    }
+    for index, mode in ipairs(lockModes) do
+        local button = makeButton(mode.label, index, 44, lockModeRow)
+        button.Size = UDim2.new(1 / 3, -2, 1, 0)
+        button.Text = mode.label
+        button.TextSize = 10
+        button.BackgroundColor3 = aimMode == mode.id and ON_COLOR or OFF_COLOR
+        lockModeButtons[mode.id] = button
+        bind(button.Activated, function()
+            aimMode = mode.id
+            aimCurrent = nil
+            lockModeHelp.Text = lockModeHints[aimMode]
+            for id, modeButton in pairs(lockModeButtons) do
+                modeButton.BackgroundColor3 = id == aimMode and ON_COLOR or OFF_COLOR
+            end
+        end)
+    end
     togglePaints.speed = addToggle(1, "Walk speed", "speed", movePg)
     local speedPaint = togglePaints.speed
 
@@ -1575,7 +1625,7 @@ if state.fpsLevel and state.fpsLevel > 0 then pcall(applyFps) end
 -- aim assist loop: lock the camera onto the nearest valid target's head and,
 -- with Autofire on, click at its screen position on the fixed cooldown
 bind(RunService.RenderStepped, function(dt)
-    if not alive or not (state.aim or state.fire) then return end
+    if not alive or aimMode ~= "infantry" or not (state.aim or state.fire) then return end
     local headPos = pickAimTarget()
     if not headPos then return end
     local cam = workspace.CurrentCamera
