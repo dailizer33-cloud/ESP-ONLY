@@ -512,11 +512,16 @@ local function reduceEffect(inst)
             if d > FPS_FAR then
                 fpsRemember(inst, "Enabled")
                 inst.Enabled = false
-            else
+            elseif d > FPS_OFF then
                 fpsRemember(inst, "Rate")
-                inst.Rate = inst.Rate * 0.4
+                inst.Rate = inst.Rate * 0.3
                 fpsRemember(inst, "LightEmission")
                 inst.LightEmission = inst.LightEmission * 0.5
+            else
+                fpsRemember(inst, "Rate")
+                inst.Rate = inst.Rate * 0.6
+                fpsRemember(inst, "LightEmission")
+                inst.LightEmission = inst.LightEmission * 0.7
             end
         elseif cls == "Beam" then
             local d = effectDistance(inst)
