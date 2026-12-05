@@ -56,7 +56,7 @@ env.NEWTJ_AURA_STOP = nil
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
     teamcheck = false, hitbox = false, aim = false, fire = false,
     speed = false, walkSpeed = 50, fpsLevel = 0,
-    floaters = true, floatLock = false }
+    floaters = false, floatLock = false }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
 local tracers = {}
@@ -645,11 +645,38 @@ if aimOk then VIM = aimSvc end
 -- devices that actually have a mouse
 local MOUSE_OK = UIS.MouseEnabled
 
+-- the lock keeps its target until that target dies, despawns or turns into
+-- a teammate — the moment that happens the lock cancels and the nearest
+-- valid target takes over (no flickering between two equal targets)
+local aimCurrent = nil
+
+local function aimTargetAlive(model)
+    if not model or not model.Parent then return false end
+    if state.teamcheck then
+        local p = Players:GetPlayerFromCharacter(model)
+        local team = p and p.Team or teamOfBot(model)
+        if team ~= nil and team == LP.Team then return false end
+    end
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    local ok, dead = pcall(function()
+        return hum:GetState() == Enum.HumanoidStateType.Dead
+    end)
+    if ok and dead then return false end
+    local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+    return head ~= nil
+end
+
 local function pickAimTarget()
+    if aimTargetAlive(aimCurrent) then
+        local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
+        return head and head.Position or nil
+    end
+    aimCurrent = nil
     local char = LP.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if not root then return nil end
-    local bestPos, bestDist = nil, math.huge
+    local best, bestDist = nil, math.huge
     local function consider(model, team)
         if not model or not model.Parent then return end
         if state.teamcheck and team ~= nil and team == LP.Team then return end
@@ -658,7 +685,7 @@ local function pickAimTarget()
         if not hum or hum.Health <= 0 or not head then return end
         local d = (head.Position - root.Position).Magnitude
         if d < bestDist then
-            bestPos, bestDist = head.Position, d
+            best, bestDist = model, d
         end
     end
     for _, p in ipairs(Players:GetPlayers()) do
@@ -667,7 +694,10 @@ local function pickAimTarget()
     for model in pairs(trackedBots) do
         consider(model, teamOfBot(model))
     end
-    return bestPos
+    aimCurrent = best
+    if not best then return nil end
+    local head = best:FindFirstChild("Head") or best:FindFirstChild("HumanoidRootPart")
+    return head and head.Position or nil
 end
 
 local function teardown()
@@ -916,6 +946,7 @@ local function buildMenu()
     togglePaints.hitbox = addToggle(7, "Hitbox", "hitbox", combatPg)
     togglePaints.aim = addToggle(8, "Target lock", "aim", combatPg)
     togglePaints.fire = addToggle(9, "Autofire", "fire", combatPg)
+    togglePaints.floaters = addToggle(10, "Float buttons", "floaters", combatPg)
     togglePaints.speed = addToggle(1, "Walk speed", "speed", movePg)
     local speedPaint = togglePaints.speed
 
@@ -1154,7 +1185,11 @@ local function buildMenu()
             Text = def.label,
         }, gui)
         make("UICorner", { CornerRadius = UDim.new(1, 0) }, btn)
-        make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.4 }, btn)
+        make("UIStroke", {
+            Color = Color3.fromRGB(235, 238, 245),
+            Thickness = 2.5,
+            Transparency = 0.1,
+        }, btn)
         floaters[def.key] = btn
         local savedPos = type(env.NEWTJ_FLOATERS) == "table" and env.NEWTJ_FLOATERS[def.key]
         if type(savedPos) == "table" and #savedPos == 4 then
@@ -1325,7 +1360,6 @@ local function buildMenu()
         end)
     end
     paintProfiles()
-    togglePaints.floaters = addToggle(4, "Float buttons", "floaters", sysPg)
 
     -- minimize
     bind(minBtn.Activated, function()
