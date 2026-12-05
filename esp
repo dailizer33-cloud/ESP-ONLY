@@ -815,6 +815,8 @@ local function buildMenu()
             local detail
             if key == "speed" then
                 detail = on and tostring(state.walkSpeed) or "OFF"
+            elseif key == "fire" and not MOUSE_OK then
+                detail = "N/A"
             else
                 detail = on and "ON" or "OFF"
             end
