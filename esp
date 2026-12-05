@@ -3,7 +3,8 @@
 -- Roblox players and NPC rigs in workspace.BotRigs are supported automatically.
 -- Targets whose whole body is hidden by the game (Highlight can't draw on invisible parts)
 -- get a team-colored box on their root part instead. It follows the Aura toggle.
--- Menu: draggable window with Aura / Name toggles, minimize and UNLOAD.
+-- Menu: draggable window with Aura / Name toggles, speed slider + quick
+-- presets (16 / 50 / 100), minimize and UNLOAD.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -25,7 +26,8 @@ local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
 local MUTED_COLOR = Color3.fromRGB(167, 179, 198)
 
 local PANEL_W, HEADER_H, ROW_H = 204, 30, 32
-local SPEED_VALUES = { 16, 32, 50, 75, 100, 150 }
+local SPEED_VALUES = { 16, 50, 100 }
+local SLIDER_MIN, SLIDER_MAX = 16, 150
 
 local FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local POP_DOWN = TweenInfo.new(0.06, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -516,7 +518,82 @@ local function buildMenu()
     end
     paintSpeeds()
 
-    local unload, unloadScale = makeButton("Unload", 5)
+    -- walk speed slider, live drag updates the value and applies it at once
+    local sliderRow = make("Frame", {
+        Name = "SpeedSlider",
+        LayoutOrder = 5,
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, body)
+    local track = make("Frame", {
+        Name = "Track",
+        Position = UDim2.new(0, 4, 0.5, -3),
+        Size = UDim2.new(1, -8, 0, 6),
+        BackgroundColor3 = STROKE_COLOR,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+    }, sliderRow)
+    make("UICorner", { CornerRadius = UDim.new(0, 3) }, track)
+    local fill = make("Frame", {
+        Name = "Fill",
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = ON_COLOR,
+        BorderSizePixel = 0,
+    }, track)
+    make("UICorner", { CornerRadius = UDim.new(0, 3) }, fill)
+    local knob = make("Frame", {
+        Name = "Knob",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0, 0, 0.5, 0),
+        Size = UDim2.fromOffset(14, 14),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, track)
+    make("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+    make("UIStroke", { Color = ON_COLOR, Thickness = 1.5, Transparency = 0.2 }, knob)
+
+    local function paintSlider()
+        local ratio = math.clamp((state.walkSpeed - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN), 0, 1)
+        fill.Size = UDim2.new(ratio, 0, 1, 0)
+        knob.Position = UDim2.new(ratio, 0, 0.5, 0)
+    end
+    local function setSliderFromRatio(ratio)
+        ratio = math.clamp(ratio, 0, 1)
+        state.walkSpeed = math.floor(SLIDER_MIN + ratio * (SLIDER_MAX - SLIDER_MIN) + 0.5)
+        state.speed = true
+        paintSlider()
+        speedPaint(true)
+        paintSpeeds()
+        pcall(applyWalkSpeed)
+    end
+    paintSlider()
+    local sliding = false
+    local function sliderInput(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        sliding = true
+        local width = math.max(1, track.AbsoluteSize.X)
+        setSliderFromRatio((input.Position.X - track.AbsolutePosition.X) / width)
+    end
+    bind(track.InputBegan, sliderInput)
+    bind(knob.InputBegan, sliderInput)
+    bind(UIS.InputChanged, function(input)
+        if not sliding then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local width = math.max(1, track.AbsoluteSize.X)
+        setSliderFromRatio((input.Position.X - track.AbsolutePosition.X) / width)
+    end)
+    bind(UIS.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            sliding = false
+        end
+    end)
+
+    local unload, unloadScale = makeButton("Unload", 6)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
