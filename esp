@@ -32,12 +32,12 @@ local OLD_AURA, OLD_TAG = "NEWTJ_MM2_Highlight", "NEWTJ_MM2_TeamTag"
 local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
 local ENEMY_COLOR = Color3.fromRGB(255, 145, 45)
 
-local BG_COLOR = Color3.fromRGB(19, 22, 29)
-local ON_COLOR = Color3.fromRGB(32, 167, 164)
-local OFF_COLOR = Color3.fromRGB(39, 44, 55)
-local UNLOAD_COLOR = Color3.fromRGB(177, 53, 72)
-local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
-local MUTED_COLOR = Color3.fromRGB(167, 179, 198)
+local BG_COLOR = Color3.fromRGB(22, 25, 20)
+local ON_COLOR = Color3.fromRGB(87, 107, 60)
+local OFF_COLOR = Color3.fromRGB(44, 49, 38)
+local UNLOAD_COLOR = Color3.fromRGB(145, 48, 41)
+local STROKE_COLOR = Color3.fromRGB(116, 119, 88)
+local MUTED_COLOR = Color3.fromRGB(202, 203, 179)
 
 local PANEL_W, HEADER_H, ROW_H = 220, 30, 36
 local SPEED_VALUES = { 16, 50, 100 }
@@ -58,7 +58,7 @@ local state = { aura = true, name = true, dist = true, box = false, tracer = fal
     teamcheck = false, hitbox = false, aim = false, fire = false,
     speed = false, walkSpeed = 50, fpsLevel = 0,
     followAim = true, aimFov = 25,
-    floatLock = false }
+    floatLock = false, floatAim = false, floatHitbox = false, floatPositionLock = false }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
 local tracers = {}
@@ -74,13 +74,15 @@ local function saveConfig()
         speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
         followAim = state.followAim, aimFov = state.aimFov,
         floatLock = state.floatLock,
+        floatAim = state.floatAim, floatHitbox = state.floatHitbox,
+        floatPositionLock = state.floatPositionLock,
     }
 end
 local function loadConfig()
     local cfg = env.NEWTJ_CONFIG
     if type(cfg) ~= "table" then return end
     for key in pairs(state) do
-        if key ~= "floaters" and cfg[key] ~= nil then state[key] = cfg[key] end
+        if cfg[key] ~= nil then state[key] = cfg[key] end
     end
 end
 local liveTweens = setmetatable({}, { __mode = "k" })
@@ -824,7 +826,7 @@ local function buildMenu()
     local titleAccent = make("Frame", {
         Position = UDim2.fromOffset(9, 8),
         Size = UDim2.fromOffset(3, 14),
-        BackgroundColor3 = ON_COLOR,
+        BackgroundColor3 = Color3.fromRGB(235, 173, 64),
         BorderSizePixel = 0,
     }, titleBar)
     make("UICorner", { CornerRadius = UDim.new(0, 2) }, titleAccent)
@@ -837,7 +839,7 @@ local function buildMenu()
         TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextColor3 = Color3.new(1, 1, 1),
-        Text = "NEWTJ  /  ESP",
+        Text = "ESP-ONLY  /  FIELD OPS",
     }, titleBar)
     local minBtn = make("TextButton", {
         Name = "Minimize",
@@ -883,6 +885,7 @@ local function buildMenu()
         { id = "aim", label = "AIM" },
         { id = "move", label = "MOVE" },
         { id = "fps", label = "FPS" },
+        { id = "float", label = "FLOAT" },
         { id = "sys", label = "SYS" },
     }
     for index, def in ipairs(TAB_DEFS) do
@@ -898,7 +901,7 @@ local function buildMenu()
         local tab = make("TextButton", {
             Name = "Tab" .. def.label,
             LayoutOrder = index,
-            Size = UDim2.new(1 / #TAB_DEFS, -2 * (#TAB_DEFS - 1) / #TAB_DEFS, 1, 0),
+            Size = UDim2.new(1 / #TAB_DEFS, -3 * (#TAB_DEFS - 1) / #TAB_DEFS, 1, 0),
             AutoButtonColor = false,
             BackgroundColor3 = BG_COLOR,
             BorderSizePixel = 0,
@@ -944,7 +947,7 @@ local function buildMenu()
     end
 
     local paintSpeeds
-    local applyFloatersVisible
+    local paintFloaters
     local function addToggle(order, label, key, parent)
         local btn, scale = makeButton(key, order, nil, parent)
         local function paint(instant)
@@ -969,6 +972,7 @@ local function buildMenu()
             saveConfig()
             paint(false)
             pop(scale)
+            if paintFloaters then paintFloaters() end
             if key == "speed" then
                 pcall(applyWalkSpeed)
                 if paintSpeeds then paintSpeeds() end
@@ -1259,16 +1263,15 @@ local function buildMenu()
         teardown()
     end)
 
-    -- floating quick toggles: Target lock + Hitbox live on the play field,
--- draggable anywhere, a tap (not a drag) flips them; they stay usable
--- while the menu is minimized
     local floaters = {}
-    local function paintFloaters()
-        for key, btn in pairs(floaters) do
+    paintFloaters = function()
+        for key, control in pairs(floaters) do
+            local btn = control.button
             local on = state[key]
-            btn.BackgroundColor3 = on and ON_COLOR or BG_COLOR
+            btn.Visible = state[control.option] == true
+            btn.BackgroundColor3 = on and ON_COLOR or OFF_COLOR
             btn.TextColor3 = on and Color3.new(1, 1, 1) or MUTED_COLOR
-            btn.BackgroundTransparency = on and 0.15 or 0.5
+            btn.Text = control.label .. "\n" .. (on and "ON" or "OFF")
         end
     end
     local function saveFloaterPos(key, btn)
@@ -1276,67 +1279,76 @@ local function buildMenu()
         local p = btn.Position
         env.NEWTJ_FLOATERS[key] = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
     end
-    -- each floater has its own symbol so it reads at a glance:
-    -- 🎯 target lock, 📦 hitbox, 🔒 lock = stop the buttons from being dragged
     local FLOATER_DEFS = {
-        { key = "aim", label = "🎯", y = -66 },
-        { key = "hitbox", label = "📦", y = -10 },
-        { key = "floatLock", label = "🔒", y = 46 },
+        { key = "aim", option = "floatAim", label = "AIM", name = "Show Target Lock", y = -82 },
+        { key = "hitbox", option = "floatHitbox", label = "BOX", name = "Show Hitbox", y = -24 },
+        { key = "floatLock", option = "floatPositionLock", label = "LOCK", name = "Show position lock", y = 34 },
     }
-    for _, def in ipairs(FLOATER_DEFS) do
+    togglePaints.floatLock = addToggle(4, "Lock button positions", "floatLock", pages.float)
+    for index, def in ipairs(FLOATER_DEFS) do
+        addToggle(index, def.name, def.option, pages.float)
         local btn = make("TextButton", {
             Name = "Float" .. def.label,
-            Position = UDim2.new(1, -58, 0.5, def.y),
-            Size = UDim2.fromOffset(46, 46),
+            Position = UDim2.new(1, -62, 0.5, def.y),
+            Size = UDim2.fromOffset(50, 50),
+            Visible = false,
             AutoButtonColor = false,
             BackgroundColor3 = BG_COLOR,
-            BackgroundTransparency = 0.5,
+            BackgroundTransparency = 0.06,
             BorderSizePixel = 0,
             Font = Enum.Font.GothamBold,
-            TextSize = 16,
+            TextSize = 12,
             TextColor3 = MUTED_COLOR,
             Text = def.label,
         }, gui)
-        make("UICorner", { CornerRadius = UDim.new(1, 0) }, btn)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
         make("UIStroke", {
-            Color = Color3.fromRGB(235, 238, 245),
-            Thickness = 2.5,
+            Color = Color3.fromRGB(235, 173, 64),
+            Thickness = 1,
             Transparency = 0.1,
         }, btn)
-        floaters[def.key] = btn
+        floaters[def.key] = { button = btn, option = def.option, label = def.label }
         local savedPos = type(env.NEWTJ_FLOATERS) == "table" and env.NEWTJ_FLOATERS[def.key]
         if type(savedPos) == "table" and #savedPos == 4 then
             btn.Position = UDim2.new(savedPos[1], savedPos[2], savedPos[3], savedPos[4])
         end
-        local dragging, dragStart, startPos, moved = false, nil, nil, false
+        local pointer, dragStart, startPos, moved
         bind(btn.InputBegan, function(input)
+            if pointer then return end
             if input.UserInputType == Enum.UserInputType.MouseButton1
                 or input.UserInputType == Enum.UserInputType.Touch then
-                dragging, dragStart, startPos, moved = true, input.Position, btn.Position, false
+                pointer, dragStart, startPos, moved = input, input.Position, btn.Position, false
             end
         end)
         bind(UIS.InputChanged, function(input)
-            if not dragging then return end
-            if input.UserInputType ~= Enum.UserInputType.MouseMovement
-                and input.UserInputType ~= Enum.UserInputType.Touch then return end
-            if state.floatLock then return end
-            local cam = workspace.CurrentCamera
-            local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+            if not pointer then return end
+            if pointer.UserInputType == Enum.UserInputType.Touch then
+                if input ~= pointer then return end
+            elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+                return
+            end
             local d = input.Position - dragStart
             if d.Magnitude > 8 then moved = true end
-            local absX = startPos.X.Scale * vp.X + startPos.X.Offset + d.X
-            local absY = startPos.Y.Scale * vp.Y + startPos.Y.Offset + d.Y
-            absX = math.clamp(absX, 4, math.max(4, vp.X - 50))
-            absY = math.clamp(absY, 4, math.max(4, vp.Y - 50))
-            btn.Position = UDim2.fromOffset(absX, absY)
+            if not moved or state.floatLock then return end
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+            local x = startPos.X.Scale * vp.X + startPos.X.Offset + d.X
+            local y = startPos.Y.Scale * vp.Y + startPos.Y.Offset + d.Y
+            x = math.clamp(x, 4, math.max(4, vp.X - btn.AbsoluteSize.X - 4))
+            y = math.clamp(y, 4, math.max(4, vp.Y - btn.AbsoluteSize.Y - 4))
+            btn.Position = UDim2.fromOffset(x, y)
         end)
         bind(UIS.InputEnded, function(input)
-            if not dragging then return end
-            if input.UserInputType ~= Enum.UserInputType.MouseButton1
-                and input.UserInputType ~= Enum.UserInputType.Touch then return end
-            dragging = false
+            if not pointer then return end
+            if pointer.UserInputType == Enum.UserInputType.Touch then
+                if input ~= pointer then return end
+            elseif input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+                return
+            end
+            pointer = nil
+            if not btn.Visible then return end
             if moved then
-                saveFloaterPos(def.key, btn)
+                if not state.floatLock then saveFloaterPos(def.key, btn) end
                 return
             end
             state[def.key] = not state[def.key]
@@ -1347,15 +1359,7 @@ local function buildMenu()
             task.spawn(function() pcall(refresh) end)
         end)
     end
-    -- floaters live with the main window: open the window and they appear,
-    -- minimize it and they go away
-    applyFloatersVisible = function()
-        for _, btn in pairs(floaters) do
-            btn.Visible = body.Visible
-        end
-    end
     paintFloaters()
-    applyFloatersVisible()
 
     -- SYS tab: three setting profiles — SAVE writes the current setup into a
 -- slot, LOAD restores it (speed, FPS preset and every toggle repaint live)
@@ -1481,7 +1485,7 @@ local function buildMenu()
     bind(minBtn.Activated, function()
         body.Visible = not body.Visible
         minBtn.Text = body.Visible and "-" or "+"
-        if applyFloatersVisible then applyFloatersVisible() end
+        tabBar.Visible = body.Visible
     end)
 
     -- drag (mouse + touch), kept on-screen
