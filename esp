@@ -19,7 +19,8 @@ local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
 local ENEMY_COLOR = Color3.fromRGB(255, 145, 45)
 
 local BG_COLOR = Color3.fromRGB(19, 22, 29)
-local ON_COLOR = Color3.fromRGB(32, 167, 164)
+local GOLD_COLOR = Color3.fromRGB(212, 175, 55)
+local ON_COLOR = GOLD_COLOR
 local OFF_COLOR = Color3.fromRGB(39, 44, 55)
 local UNLOAD_COLOR = Color3.fromRGB(177, 53, 72)
 local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
@@ -368,6 +369,13 @@ local function buildMenu()
     }, gui)
     local mainScale = make("UIScale", {}, main)
 
+    local shadow = make("Frame", {
+        Name = "Shadow",
+        Position = UDim2.fromOffset(0, 7),
+        Size = UDim2.fromOffset(W, H),
+        BackgroundTransparency = 1,
+    }, main)
+
     local full = make("Frame", {
         Name = "Full",
         Size = UDim2.fromOffset(W, H),
@@ -383,7 +391,7 @@ local function buildMenu()
     }, main)
 
     -- triangle silhouette (apex points down) built from stacked, overlapping bars
-    local function triangleInto(parent, w, h, steps)
+    local function triangleInto(parent, w, h, steps, fillColor, fillTransparency, edgeColor)
         local bandH = h / steps
         for i = 1, steps do
             make("Frame", {
@@ -391,31 +399,34 @@ local function buildMenu()
                 AnchorPoint = Vector2.new(0.5, 0),
                 Position = UDim2.fromOffset(w / 2, (i - 1) * bandH),
                 Size = UDim2.fromOffset(math.max(2, w * (1 - (i * bandH) / h)), bandH + 1),
-                BackgroundColor3 = BG_COLOR,
-                BackgroundTransparency = 0.04,
+                BackgroundColor3 = fillColor or BG_COLOR,
+                BackgroundTransparency = fillTransparency or 0.04,
                 BorderSizePixel = 0,
             }, parent)
         end
-        make("Frame", {
-            Name = "TopEdge",
-            Size = UDim2.fromOffset(w, 2),
-            BackgroundColor3 = STROKE_COLOR,
-            BackgroundTransparency = 0.25,
-            BorderSizePixel = 0,
-        }, parent)
+        if edgeColor then
+            make("Frame", {
+                Name = "TopEdge",
+                Size = UDim2.fromOffset(w, 2),
+                BackgroundColor3 = edgeColor,
+                BackgroundTransparency = 0.15,
+                BorderSizePixel = 0,
+            }, parent)
+        end
     end
 
-    triangleInto(full, W, H, 40)
-    triangleInto(mini, MINI_W, MINI_H, 8)
+    triangleInto(shadow, W, H, 24, Color3.new(0, 0, 0), 0.55)
+    triangleInto(full, W, H, 40, BG_COLOR, 0.02, GOLD_COLOR)
+    triangleInto(mini, MINI_W, MINI_H, 8, BG_COLOR, 0.02, GOLD_COLOR)
     make("TextLabel", {
         Name = "MiniLabel",
         Position = UDim2.fromOffset(0, 6),
         Size = UDim2.new(1, 0, 0, 14),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
-        TextSize = 10,
-        TextColor3 = MUTED_COLOR,
-        Text = "ESP",
+        TextSize = 8,
+        TextColor3 = GOLD_COLOR,
+        Text = "TAYJAY",
     }, mini)
 
     -- widest rectangle that still fits inside the triangle at this band
@@ -436,8 +447,8 @@ local function buildMenu()
             TextSize = textSize or 12,
             TextColor3 = Color3.new(1, 1, 1),
         }, full)
-        make("UICorner", { CornerRadius = UDim.new(0, 7) }, btn)
-        make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.65 }, btn)
+        make("UICorner", { CornerRadius = UDim.new(0, 8) }, btn)
+        make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.75 }, btn)
         return btn, make("UIScale", {}, btn)
     end
 
@@ -449,10 +460,10 @@ local function buildMenu()
         AutoButtonColor = false,
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
-        TextSize = 13,
+        TextSize = 14,
         TextXAlignment = Enum.TextXAlignment.Center,
-        TextColor3 = Color3.new(1, 1, 1),
-        Text = "NEWTJ  /  ESP",
+        TextColor3 = GOLD_COLOR,
+        Text = "T A Y J A Y",
     }, full)
 
     local paintSpeeds
