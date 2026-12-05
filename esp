@@ -609,15 +609,18 @@ local function applyFps()
 end
 
 local function fpsScan()
-    local counts = { p = 0, b = 0, l = 0, d = 0 }
+    local counts = { p = 0, pa = 0, b = 0, ba = 0, l = 0, la = 0, d = 0 }
     for _, d in ipairs(workspace:GetDescendants()) do
         local cls = d.ClassName
         if cls == "ParticleEmitter" then
             counts.p = counts.p + 1
+            if d.Enabled then counts.pa = counts.pa + 1 end
         elseif cls == "Beam" or cls == "Trail" then
             counts.b = counts.b + 1
+            if d.Enabled then counts.ba = counts.ba + 1 end
         elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
             counts.l = counts.l + 1
+            if d.Enabled then counts.la = counts.la + 1 end
         elseif cls == "Decal" or cls == "Texture" then
             counts.d = counts.d + 1
         end
@@ -931,14 +934,15 @@ local function buildMenu()
     local scanBtn, scanScale = makeButton("FPS scan", 11, 24)
     scanBtn.BackgroundColor3 = BG_COLOR
     scanBtn.TextSize = 10
-    scanBtn.Text = "FPS scan — tap to analyze"
+    scanBtn.Text = "FPS scan — active/total"
     bind(scanBtn.Activated, function()
         pop(scanScale)
         scanBtn.Text = "Scanning..."
         task.spawn(function()
             local ok, c = pcall(fpsScan)
             if ok then
-                scanBtn.Text = string.format("P:%d B:%d L:%d D:%d", c.p, c.b, c.l, c.d)
+                scanBtn.Text = string.format("P:%d/%d B:%d/%d L:%d/%d D:%d",
+                    c.pa, c.p, c.ba, c.b, c.la, c.l, c.d)
             else
                 scanBtn.Text = "Scan failed"
             end
