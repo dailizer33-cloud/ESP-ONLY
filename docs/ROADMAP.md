@@ -15,9 +15,9 @@
 - [ ] ยิง `NEWTJ_AURA_STOP` อัตโนมัติเมื่อ LP ออกจากเกม/respawn ที่ทำให้ state ค้าง
 
 ## Phase 2 — ฟีเจอร์ ESP
-- [ ] แสดง `DisplayName` (fallback เป็น `Name`) + ระยะห่าง (studs) ในป้ายชื่อ
-- [ ] ตัวเลือก ESP เพิ่ม: Box/Chams/Tracer/Team Check (ซ่อนเพื่อนร่วมทีม)
-- [ ] ตรวจ role แบบหลายเกม (คลังรูปแบบ weapon ต่อเกม ไม่ล็อก MM2)
+- [x] แสดง `DisplayName` (fallback เป็น `Name`) + ระยะห่าง (studs) ในป้ายชื่อ
+- [x] ตัวเลือก ESP เพิ่ม: Box/Chams(Aura)/Tracer/Team Check (ซ่อนเพื่อนร่วมทีม)
+- [ ] ตรวจ role แบบหลายเกม (คลังรูปแบบ weapon ต่อเกม ไม่ล็อก MM2) — มี attribute-based role เบื้องต้น (Role/RoleName/Job) แสดงในป้ายชื่อแล้ว
 - [ ] ปรับสี/ขนาด/ฟอนต์จากเมนูได้
 
 ## Phase 3 — เมนูและการตั้งค่า

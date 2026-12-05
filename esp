@@ -3,12 +3,14 @@
 -- Roblox players and NPC rigs in workspace.BotRigs are supported automatically.
 -- Targets whose whole body is hidden by the game (Highlight can't draw on invisible parts)
 -- get a team-colored box on their root part instead. It follows the Aura toggle.
--- Menu: draggable window with Aura / Name toggles, speed slider + quick
--- presets (16 / 50 / 100), minimize and UNLOAD.
+-- Name tags show DisplayName with live distance and attribute-based roles.
+-- Menu: draggable window with Aura / Name / Box / Tracer / Team check toggles,
+-- speed slider + quick presets (16 / 50 / 100), minimize and UNLOAD.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
 if not LP then return end
 
@@ -40,9 +42,12 @@ local env = (type(getgenv) == "function" and getgenv()) or _G
 if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 env.NEWTJ_AURA_STOP = nil
 
-local state = { aura = true, name = true, speed = false, walkSpeed = 50 }
+local state = { aura = true, name = true, dist = true, box = false, tracer = false,
+    teamcheck = false, speed = false, walkSpeed = 50 }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
+local tracers = {}
+local tracerFolder = nil
 local walkHum, walkOriginal = nil, nil
 local liveTweens = setmetatable({}, { __mode = "k" })
 
@@ -134,12 +139,34 @@ local function isHidden(char)
     return parts > 0
 end
 
-local function applyModel(char, targetName, team)
+-- Generic role detection: many games expose roles as instance attributes.
+local function roleOf(target)
+    if not target then return nil end
+    local ok, role = pcall(function()
+        return target:GetAttribute("Role") or target:GetAttribute("RoleName") or target:GetAttribute("Job")
+    end)
+    if ok and type(role) == "string" and role ~= "" then return role end
+    return nil
+end
+
+local function applyModel(char, targetName, team, target)
     if not char or not char.Parent then return end
 
     local color = colorForTeam(team)
 
     local aura = char:FindFirstChild(AURA)
+    local box = char:FindFirstChild(BOX)
+    local head = char:FindFirstChild("Head")
+    local tag = head and head:FindFirstChild(TAG) or nil
+
+    -- Team Check: allies get no effects at all
+    if state.teamcheck and team ~= nil and team == LP.Team then
+        if aura then aura:Destroy() end
+        if box then box:Destroy() end
+        if tag then tag:Destroy() end
+        return
+    end
+
     if state.aura then
         if not aura then
             aura = Instance.new("Highlight")
@@ -158,9 +185,8 @@ local function applyModel(char, targetName, team)
         aura:Destroy()
     end
 
-    -- fallback marker for targets the game has made invisible
-    local box = char:FindFirstChild(BOX)
-    if state.aura and isHidden(char) then
+    -- optional box marker, also the fallback for targets the game has made invisible
+    if state.box or (state.aura and isHidden(char)) then
         local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso")
             or char:FindFirstChild("Torso") or char:FindFirstChild("Head") or char.PrimaryPart
         if root then
@@ -186,9 +212,7 @@ local function applyModel(char, targetName, team)
         box:Destroy()
     end
 
-    local head = char:FindFirstChild("Head")
     if not head then return end
-    local tag = head:FindFirstChild(TAG)
     if state.name then
         if not tag then
             tag = Instance.new("BillboardGui")
@@ -197,7 +221,7 @@ local function applyModel(char, targetName, team)
             tag.AlwaysOnTop = true
             tag.LightInfluence = 0
             tag.MaxDistance = math.huge
-            tag.Size = UDim2.fromOffset(110, 14)
+            tag.Size = UDim2.fromOffset(150, 14)
             tag.StudsOffset = Vector3.new(0, 2.2, 0)
             tag.Parent = head
             local txt = Instance.new("TextLabel")
@@ -213,7 +237,17 @@ local function applyModel(char, targetName, team)
         end
         local txt = tag:FindFirstChild("Text")
         if txt then
-            txt.Text = targetName
+            local text = targetName
+            local roleText = roleOf(target) or roleOf(char)
+            if roleText then text = text .. " [" .. roleText .. "]" end
+            if state.dist then
+                local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+                if myRoot and root then
+                    text = text .. "  " .. math.floor((myRoot.Position - root.Position).Magnitude + 0.5) .. "m"
+                end
+            end
+            txt.Text = text
             txt.TextColor3 = color
         end
     elseif tag then
@@ -223,7 +257,7 @@ end
 
 local function apply(p)
     if p == LP then return end
-    applyModel(p.Character, p.Name, p.Team)
+    applyModel(p.Character, p.DisplayName or p.Name, p.Team, p)
 end
 
 local function applyBot(model)
@@ -232,7 +266,7 @@ local function applyBot(model)
     end
     -- A Player character owns its effects; avoid applying a second set from BotRigs.
     if Players:GetPlayerFromCharacter(model) then return end
-    applyModel(model, model.Name, teamOfBot(model))
+    applyModel(model, model.Name, teamOfBot(model), model)
 end
 
 -- WalkSpeed is opt-in and always restores the value captured from the same Humanoid.
@@ -305,6 +339,47 @@ local function refresh()
         if not currentBots[model] then pcall(strip, model) end
     end
     trackedBots = currentBots
+
+    -- tracers: one line per valid target, colored by team
+    if tracerFolder then
+        local targets = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character
+                and not (state.teamcheck and p.Team ~= nil and p.Team == LP.Team) then
+                targets[p.Character] = colorForTeam(p.Team)
+            end
+        end
+        for model in pairs(currentBots) do
+            local botTeam = teamOfBot(model)
+            if not (state.teamcheck and botTeam ~= nil and botTeam == LP.Team) then
+                targets[model] = colorForTeam(botTeam)
+            end
+        end
+        for model in pairs(tracers) do
+            if not targets[model] then
+                tracers[model]:Destroy()
+                tracers[model] = nil
+            end
+        end
+        if state.tracer then
+            for model, color in pairs(targets) do
+                local line = tracers[model]
+                if not line then
+                    line = make("Frame", {
+                        Name = "Tracer",
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Size = UDim2.fromOffset(0, 1),
+                        BackgroundTransparency = 0.15,
+                        BorderSizePixel = 0,
+                        Visible = false,
+                    }, tracerFolder)
+                    tracers[model] = line
+                end
+                line.BackgroundColor3 = color
+            end
+        end
+    end
+
     pcall(applyWalkSpeed)
 end
 
@@ -318,6 +393,7 @@ local function teardown()
     for _, p in ipairs(Players:GetPlayers()) do pcall(strip, p.Character) end
     for model in pairs(trackedBots) do pcall(strip, model) end
     trackedBots = {}
+    tracers = {}
     if gui then pcall(function() gui:Destroy() end) end
     gui = nil
     if env.NEWTJ_AURA_STOP == teardown then env.NEWTJ_AURA_STOP = nil end
@@ -357,6 +433,12 @@ local function buildMenu()
         warn("[NEWTJ] menu: no GUI parent available, ESP runs without menu")
         return
     end
+
+    tracerFolder = make("Frame", {
+        Name = "Tracers",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 1, 0),
+    }, gui)
 
     local homeY = 64
     local main = make("Frame", {
@@ -471,7 +553,10 @@ local function buildMenu()
 
     addToggle(1, "Aura", "aura")
     addToggle(2, "Name", "name")
-    local speedPaint = addToggle(3, "Walk speed", "speed")
+    addToggle(3, "Box", "box")
+    addToggle(4, "Tracer", "tracer")
+    addToggle(5, "Team check", "teamcheck")
+    local speedPaint = addToggle(6, "Walk speed", "speed")
 
     local speeds = make("Frame", {
         Name = "SpeedPresets",
@@ -521,7 +606,7 @@ local function buildMenu()
     -- walk speed slider, live drag updates the value and applies it at once
     local sliderRow = make("Frame", {
         Name = "SpeedSlider",
-        LayoutOrder = 5,
+        LayoutOrder = 7,
         Size = UDim2.new(1, 0, 0, 26),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -593,7 +678,7 @@ local function buildMenu()
         end
     end)
 
-    local unload, unloadScale = makeButton("Unload", 6)
+    local unload, unloadScale = makeButton("Unload", 8)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
@@ -654,6 +739,34 @@ task.spawn(function()
     while alive do
         pcall(refresh)
         task.wait(0.25)
+    end
+end)
+
+-- tracer drawing loop: bottom-center of the screen to each target's head
+bind(RunService.RenderStepped, function()
+    if not alive or not tracerFolder then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    for model, line in pairs(tracers) do
+        local visible = false
+        if state.tracer and line.Parent and model.Parent then
+            local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+            if head then
+                local pos = cam:WorldToViewportPoint(head.Position)
+                if pos.Z > 0 then
+                    local origin = Vector2.new(vp.X / 2, vp.Y)
+                    local d = Vector2.new(pos.X, pos.Y) - origin
+                    if d.Magnitude > 4 then
+                        visible = true
+                        line.Size = UDim2.fromOffset(d.Magnitude, 1)
+                        line.Position = UDim2.fromOffset((origin.X + pos.X) / 2, (origin.Y + pos.Y) / 2)
+                        line.Rotation = math.deg(math.atan2(d.Y, d.X))
+                    end
+                end
+            end
+        end
+        line.Visible = visible
     end
 end)
 
