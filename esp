@@ -6,9 +6,9 @@
 -- Name tags show DisplayName, optional distance (toggleable, GUI updates only
 -- when text changes) and attribute-based roles. Settings persist via
 -- getgenv().NEWTJ_CONFIG across re-executes.
--- Menu: draggable window with Aura / Name / Box / Tracer / Team check / Hitbox /
--- Target lock / Autofire toggles, speed slider + quick presets (16 / 50 / 100),
--- FPS optimizer, minimize and UNLOAD.
+-- Menu: war-game tabbed window — COMBAT (ESP + aim assist), MOVE (speed
+-- slider + presets), FPS (scan + optimizer) — with bigger touch targets,
+-- drag, minimize and UNLOAD always visible at the bottom.
 -- Hitbox draws a client-side visual box over each target's damage volume
 -- (visual overlay only, same idea as a hitbox debug visualizer).
 -- FPS optimizer: Lighting + effect reduction presets (Max / Balanced / Off)
@@ -36,7 +36,7 @@ local UNLOAD_COLOR = Color3.fromRGB(177, 53, 72)
 local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
 local MUTED_COLOR = Color3.fromRGB(167, 179, 198)
 
-local PANEL_W, HEADER_H, ROW_H = 204, 30, 32
+local PANEL_W, HEADER_H, ROW_H = 204, 30, 36
 local SPEED_VALUES = { 16, 50, 100 }
 local SLIDER_MIN, SLIDER_MAX = 16, 150
 
@@ -790,7 +790,66 @@ local function buildMenu()
     }, body)
     make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
-    local function makeButton(name, order, height)
+    -- war-game tabs: combat controls, movement, performance — one screen each
+    local tabBar = make("Frame", {
+        Name = "Tabs",
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundTransparency = 1,
+    }, main)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 3),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, tabBar)
+    local pages, tabButtons = {}, {}
+    local TAB_DEFS = {
+        { id = "combat", label = "COMBAT" },
+        { id = "move", label = "MOVE" },
+        { id = "fps", label = "FPS" },
+    }
+    for index, def in ipairs(TAB_DEFS) do
+        local page = make("Frame", {
+            Name = def.id,
+            LayoutOrder = index,
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+        }, body)
+        make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, page)
+        pages[def.id] = page
+        local tab = make("TextButton", {
+            Name = "Tab" .. def.label,
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #TAB_DEFS, -2 * (#TAB_DEFS - 1) / #TAB_DEFS, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextColor3 = MUTED_COLOR,
+            Text = def.label,
+        }, tabBar)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, tab)
+        tabButtons[def.id] = tab
+    end
+    local combatPg, movePg, fpsPg = pages.combat, pages.move, pages.fps
+    local function selectTab(id)
+        for tabId, page in pairs(pages) do
+            page.Visible = tabId == id
+        end
+        for tabId, tab in pairs(tabButtons) do
+            local selected = tabId == id
+            tab.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            tab.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+    end
+    for tabId, tab in pairs(tabButtons) do
+        bind(tab.Activated, function() selectTab(tabId) end)
+    end
+    selectTab("combat")
+
+    local function makeButton(name, order, height, parent)
         local btn = make("TextButton", {
             Name = name,
             LayoutOrder = order,
@@ -798,9 +857,9 @@ local function buildMenu()
             AutoButtonColor = false,
             BorderSizePixel = 0,
             Font = Enum.Font.GothamBold,
-            TextSize = 12,
+            TextSize = 13,
             TextColor3 = Color3.new(1, 1, 1),
-        }, body)
+        }, parent or body)
         make("UICorner", { CornerRadius = UDim.new(0, 7) }, btn)
         make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.65 }, btn)
         local scale = make("UIScale", {}, btn)
@@ -808,8 +867,8 @@ local function buildMenu()
     end
 
     local paintSpeeds
-    local function addToggle(order, label, key)
-        local btn, scale = makeButton(key, order)
+    local function addToggle(order, label, key, parent)
+        local btn, scale = makeButton(key, order, nil, parent)
         local function paint(instant)
             local on = state[key]
             local detail
@@ -839,24 +898,24 @@ local function buildMenu()
         return paint
     end
 
-    addToggle(1, "Aura", "aura")
-    addToggle(2, "Name", "name")
-    addToggle(3, "Distance", "dist")
-    addToggle(4, "Box", "box")
-    addToggle(5, "Tracer", "tracer")
-    addToggle(6, "Team check", "teamcheck")
-    addToggle(7, "Hitbox", "hitbox")
-    addToggle(8, "Target lock", "aim")
-    addToggle(9, "Autofire", "fire")
-    local speedPaint = addToggle(10, "Walk speed", "speed")
+    addToggle(1, "Aura", "aura", combatPg)
+    addToggle(2, "Name", "name", combatPg)
+    addToggle(3, "Distance", "dist", combatPg)
+    addToggle(4, "Box", "box", combatPg)
+    addToggle(5, "Tracer", "tracer", combatPg)
+    addToggle(6, "Team check", "teamcheck", combatPg)
+    addToggle(7, "Hitbox", "hitbox", combatPg)
+    addToggle(8, "Target lock", "aim", combatPg)
+    addToggle(9, "Autofire", "fire", combatPg)
+    local speedPaint = addToggle(1, "Walk speed", "speed", movePg)
 
     local speeds = make("Frame", {
         Name = "SpeedPresets",
-        LayoutOrder = 11,
-        Size = UDim2.new(1, 0, 0, 25),
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-    }, body)
+    }, movePg)
     make("UIListLayout", {
         FillDirection = Enum.FillDirection.Horizontal,
         Padding = UDim.new(0, 2),
@@ -899,11 +958,11 @@ local function buildMenu()
     -- walk speed slider, live drag updates the value and applies it at once
     local sliderRow = make("Frame", {
         Name = "SpeedSlider",
-        LayoutOrder = 12,
-        Size = UDim2.new(1, 0, 0, 26),
+        LayoutOrder = 3,
+        Size = UDim2.new(1, 0, 0, 28),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-    }, body)
+    }, movePg)
     local track = make("Frame", {
         Name = "Track",
         Position = UDim2.new(0, 4, 0.5, -3),
@@ -973,7 +1032,7 @@ local function buildMenu()
     end)
 
     -- FPS scan: one-tap effect census (Particles / Beams+Trails / Lights / Decals)
-    local scanBtn, scanScale = makeButton("FPS scan", 13, 24)
+    local scanBtn, scanScale = makeButton("FPS scan", 1, 28, fpsPg)
     scanBtn.BackgroundColor3 = BG_COLOR
     scanBtn.TextSize = 10
     scanBtn.Text = "FPS scan — active/total"
@@ -994,11 +1053,11 @@ local function buildMenu()
     -- FPS presets: Max = everything, Balanced = lighting only, Off = restore all
     local fpsRow = make("Frame", {
         Name = "FpsPresets",
-        LayoutOrder = 14,
-        Size = UDim2.new(1, 0, 0, 25),
+        LayoutOrder = 2,
+        Size = UDim2.new(1, 0, 0, 28),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-    }, body)
+    }, fpsPg)
     make("UIListLayout", {
         FillDirection = Enum.FillDirection.Horizontal,
         Padding = UDim.new(0, 2),
@@ -1038,7 +1097,7 @@ local function buildMenu()
     end
     paintFps()
 
-    local unload, unloadScale = makeButton("Unload", 15)
+    local unload, unloadScale = makeButton("Unload", 4)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
