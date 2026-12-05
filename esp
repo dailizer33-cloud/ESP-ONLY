@@ -582,7 +582,7 @@ local function buildMenu()
 
     local speeds = make("Frame", {
         Name = "SpeedPresets",
-        LayoutOrder = 4,
+        LayoutOrder = 8,
         Size = UDim2.new(1, 0, 0, 25),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -629,7 +629,7 @@ local function buildMenu()
     -- walk speed slider, live drag updates the value and applies it at once
     local sliderRow = make("Frame", {
         Name = "SpeedSlider",
-        LayoutOrder = 8,
+        LayoutOrder = 9,
         Size = UDim2.new(1, 0, 0, 26),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -702,7 +702,7 @@ local function buildMenu()
         end
     end)
 
-    local unload, unloadScale = makeButton("Unload", 9)
+    local unload, unloadScale = makeButton("Unload", 10)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
@@ -765,6 +765,12 @@ task.spawn(function()
         pcall(refresh)
         task.wait(0.25)
     end
+end)
+
+-- enforce speed every frame: games whose sprint scripts rewrite WalkSpeed
+-- each frame win against the 0.25s refresh loop
+bind(RunService.RenderStepped, function()
+    if alive and state.speed then pcall(applyWalkSpeed) end
 end)
 
 -- tracer drawing loop: bottom-center of the screen to each target's head
