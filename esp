@@ -17,10 +17,15 @@ local OLD_AURA, OLD_TAG = "NEWTJ_MM2_Highlight", "NEWTJ_MM2_TeamTag"
 local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
 local ENEMY_COLOR = Color3.fromRGB(255, 145, 45)
 
-local BG_COLOR = Color3.fromRGB(22, 24, 30)
-local ON_COLOR = Color3.fromRGB(46, 125, 210)
-local OFF_COLOR = Color3.fromRGB(58, 62, 72)
-local UNLOAD_COLOR = Color3.fromRGB(190, 65, 65)
+local BG_COLOR = Color3.fromRGB(19, 22, 29)
+local ON_COLOR = Color3.fromRGB(32, 167, 164)
+local OFF_COLOR = Color3.fromRGB(39, 44, 55)
+local UNLOAD_COLOR = Color3.fromRGB(177, 53, 72)
+local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
+local MUTED_COLOR = Color3.fromRGB(167, 179, 198)
+
+local PANEL_W, HEADER_H, ROW_H = 204, 30, 32
+local SPEED_VALUES = { 16, 32, 50, 75, 100, 150 }
 
 local FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local POP_DOWN = TweenInfo.new(0.06, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -33,9 +38,10 @@ local env = (type(getgenv) == "function" and getgenv()) or _G
 if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 env.NEWTJ_AURA_STOP = nil
 
-local state = { aura = true, name = true }
+local state = { aura = true, name = true, speed = false, walkSpeed = 50 }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
+local walkHum, walkOriginal = nil, nil
 local liveTweens = setmetatable({}, { __mode = "k" })
 
 local function bind(signal, fn)
@@ -227,6 +233,35 @@ local function applyBot(model)
     applyModel(model, model.Name, teamOfBot(model))
 end
 
+-- WalkSpeed is opt-in and always restores the value captured from the same Humanoid.
+local function releaseWalkSpeed(onlyHum)
+    local hum = walkHum
+    if hum and (not onlyHum or hum == onlyHum) then
+        if walkOriginal ~= nil and hum.Parent then
+            pcall(function() hum.WalkSpeed = walkOriginal end)
+        end
+        walkHum, walkOriginal = nil, nil
+    end
+end
+
+local function applyWalkSpeed()
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid") or nil
+    if not hum or hum.Health <= 0 then
+        releaseWalkSpeed()
+        return
+    end
+    if walkHum and walkHum ~= hum then releaseWalkSpeed(walkHum) end
+    if not state.speed then
+        releaseWalkSpeed(hum)
+        return
+    end
+    if walkHum ~= hum then
+        walkHum, walkOriginal = hum, hum.WalkSpeed
+    end
+    pcall(function() hum.WalkSpeed = state.walkSpeed end)
+end
+
 local function hook(p)
     if p == LP or hooked[p] then return end
     hooked[p] = true
@@ -268,10 +303,13 @@ local function refresh()
         if not currentBots[model] then pcall(strip, model) end
     end
     trackedBots = currentBots
+    pcall(applyWalkSpeed)
 end
 
 local function teardown()
     alive = false
+    state.speed = false
+    releaseWalkSpeed()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     conns = {}
     hooked = {}
@@ -318,47 +356,55 @@ local function buildMenu()
         return
     end
 
-    local homeY = 90
+    local homeY = 64
     local main = make("Frame", {
         Name = "Main",
-        Position = UDim2.new(0, 16, 0, homeY - 20),
-        Size = UDim2.new(0.3, 0, 0, 0),
+        Position = UDim2.fromOffset(12, homeY - 16),
+        Size = UDim2.fromOffset(PANEL_W, 0),
         AutomaticSize = Enum.AutomaticSize.Y,
         BackgroundColor3 = BG_COLOR,
+        BackgroundTransparency = 0.04,
         BorderSizePixel = 0,
     }, gui)
-    make("UICorner", { CornerRadius = UDim.new(0, 10) }, main)
-    make("UISizeConstraint", { MinSize = Vector2.new(190, 0), MaxSize = Vector2.new(250, math.huge) }, main)
-    make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, main)
+    make("UICorner", { CornerRadius = UDim.new(0, 11) }, main)
+    make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.25 }, main)
+    make("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, main)
 
     -- title bar (drag handle)
     local titleBar = make("Frame", {
         Name = "TitleBar",
         LayoutOrder = 1,
-        Size = UDim2.new(1, 0, 0, 34),
+        Size = UDim2.new(1, 0, 0, HEADER_H),
         BackgroundTransparency = 1,
     }, main)
+    local titleAccent = make("Frame", {
+        Position = UDim2.fromOffset(9, 8),
+        Size = UDim2.fromOffset(3, 14),
+        BackgroundColor3 = ON_COLOR,
+        BorderSizePixel = 0,
+    }, titleBar)
+    make("UICorner", { CornerRadius = UDim.new(0, 2) }, titleAccent)
     make("TextLabel", {
         Name = "Title",
-        Position = UDim2.new(0, 12, 0, 0),
+        Position = UDim2.new(0, 18, 0, 0),
         Size = UDim2.new(1, -52, 1, 0),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
-        TextSize = 14,
+        TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextColor3 = Color3.new(1, 1, 1),
-        Text = "NEWTJ ESP",
+        Text = "NEWTJ  /  ESP",
     }, titleBar)
     local minBtn = make("TextButton", {
         Name = "Minimize",
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, 0, 0, 0),
-        Size = UDim2.fromOffset(34, 34),
+        Size = UDim2.fromOffset(32, 28),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
-        TextSize = 20,
-        TextColor3 = Color3.new(1, 1, 1),
-        Text = "-",
+        TextSize = 18,
+        TextColor3 = MUTED_COLOR,
+        Text = "−",
     }, titleBar)
 
     -- body
@@ -370,32 +416,40 @@ local function buildMenu()
         BackgroundTransparency = 1,
     }, main)
     make("UIPadding", {
-        PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8),
-        PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
+        PaddingTop = UDim.new(0, 1), PaddingBottom = UDim.new(0, 6),
     }, body)
-    make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+    make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
-    local function makeButton(name, order)
+    local function makeButton(name, order, height)
         local btn = make("TextButton", {
             Name = name,
             LayoutOrder = order,
-            Size = UDim2.new(1, 0, 0, 36),
+            Size = UDim2.new(1, 0, 0, height or ROW_H),
             AutoButtonColor = false,
             BorderSizePixel = 0,
             Font = Enum.Font.GothamBold,
-            TextSize = 14,
+            TextSize = 12,
             TextColor3 = Color3.new(1, 1, 1),
         }, body)
-        make("UICorner", { CornerRadius = UDim.new(0, 8) }, btn)
+        make("UICorner", { CornerRadius = UDim.new(0, 7) }, btn)
+        make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.65 }, btn)
         local scale = make("UIScale", {}, btn)
         return btn, scale
     end
 
+    local paintSpeeds
     local function addToggle(order, label, key)
         local btn, scale = makeButton(key, order)
         local function paint(instant)
             local on = state[key]
-            btn.Text = label .. (on and "  ON" or "  OFF")
+            local detail
+            if key == "speed" then
+                detail = on and tostring(state.walkSpeed) or "OFF"
+            else
+                detail = on and "ON" or "OFF"
+            end
+            btn.Text = label .. "   " .. detail
             local col = on and ON_COLOR or OFF_COLOR
             if instant then btn.BackgroundColor3 = col else tween(btn, { BackgroundColor3 = col }, FAST) end
         end
@@ -404,14 +458,65 @@ local function buildMenu()
             state[key] = not state[key]
             paint(false)
             pop(scale)
+            if key == "speed" then
+                pcall(applyWalkSpeed)
+                if paintSpeeds then paintSpeeds() end
+            end
             task.spawn(function() pcall(refresh) end)
         end)
+        return paint
     end
 
     addToggle(1, "Aura", "aura")
     addToggle(2, "Name", "name")
+    local speedPaint = addToggle(3, "Walk speed", "speed")
 
-    local unload, unloadScale = makeButton("Unload", 3)
+    local speeds = make("Frame", {
+        Name = "SpeedPresets",
+        LayoutOrder = 4,
+        Size = UDim2.new(1, 0, 0, 25),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, body)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, speeds)
+    local speedButtons = {}
+    paintSpeeds = function()
+        for value, btn in pairs(speedButtons) do
+            local selected = state.speed and value == state.walkSpeed
+            btn.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            btn.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+    end
+    for index, value in ipairs(SPEED_VALUES) do
+        local btn = make("TextButton", {
+            Name = "Speed" .. tostring(value),
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #SPEED_VALUES, -2 * (#SPEED_VALUES - 1) / #SPEED_VALUES, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 11,
+            TextColor3 = MUTED_COLOR,
+            Text = tostring(value),
+        }, speeds)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+        speedButtons[value] = btn
+        bind(btn.Activated, function()
+            state.walkSpeed = value
+            state.speed = true
+            speedPaint(false)
+            paintSpeeds()
+            pcall(applyWalkSpeed)
+        end)
+    end
+    paintSpeeds()
+
+    local unload, unloadScale = makeButton("Unload", 5)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
@@ -440,8 +545,8 @@ local function buildMenu()
         local d = input.Position - dragStart
         local cam = workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-        local x = math.clamp(startPos.X.Offset + d.X, 0, math.max(0, vp.X - 60))
-        local y = math.clamp(startPos.Y.Offset + d.Y, 0, math.max(0, vp.Y - 40))
+        local x = math.clamp(startPos.X.Offset + d.X, 0, math.max(0, vp.X - main.AbsoluteSize.X))
+        local y = math.clamp(startPos.Y.Offset + d.Y, 0, math.max(0, vp.Y - HEADER_H))
         main.Position = UDim2.new(startPos.X.Scale, x, startPos.Y.Scale, y)
     end)
     bind(UIS.InputEnded, function(input)
@@ -452,7 +557,7 @@ local function buildMenu()
     end)
 
     -- open animation
-    tween(main, { Position = UDim2.new(0, 16, 0, homeY) }, OPEN)
+    tween(main, { Position = UDim2.fromOffset(12, homeY) }, OPEN)
 end
 
 env.NEWTJ_AURA_STOP = teardown
