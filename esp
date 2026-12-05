@@ -930,6 +930,7 @@ local function buildMenu()
         { id = "fps", label = "FPS" },
         { id = "float", label = "FLOAT" },
         { id = "sys", label = "SYS" },
+        { id = "test", label = "TEST" },
     }
     for index, def in ipairs(TAB_DEFS) do
         local page = make("Frame", {
@@ -987,6 +988,53 @@ local function buildMenu()
         make("UIStroke", { Color = STROKE_COLOR, Thickness = 1, Transparency = 0.65 }, btn)
         local scale = make("UIScale", {}, btn)
         return btn, scale
+    end
+
+    do
+        local page = pages.test
+        local field = make("Frame", {
+            Name = "Preview", LayoutOrder = 1,
+            Size = UDim2.new(1, 0, 0, 94), BackgroundColor3 = BG_COLOR,
+            ClipsDescendants = true, BorderSizePixel = 0,
+        }, page)
+        local center = Vector2.new(0.5, 0.5)
+        local function point(x, size, color)
+            local dot = make("Frame", {
+                AnchorPoint = center, Position = UDim2.fromScale(x, 0.5),
+                Size = UDim2.fromOffset(size, size), BackgroundColor3 = color,
+                BorderSizePixel = 0,
+            }, field)
+            make("UICorner", { CornerRadius = UDim.new(1, 0) }, dot)
+            return dot
+        end
+        point(0.24, 20, STROKE_COLOR)
+        point(0.76, 20, STROKE_COLOR)
+        local cursor = point(0.24, 8, Color3.fromRGB(255, 201, 83))
+        cursor.ZIndex = 2
+        local function control(label, order)
+            local button = makeButton(label, order, 44, page)
+            button.BackgroundColor3 = OFF_COLOR
+            button.Text = label
+            return button
+        end
+        local swap = control("Switch target", 2)
+        local strength = control("Recoil: FULL", 3)
+        local shot = control("Preview shot", 4)
+        local targetX, full = 0.24, true
+        local transition = TweenInfo.new(0.27, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+        local recovery = TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        bind(swap.Activated, function()
+            targetX = targetX == 0.24 and 0.76 or 0.24
+            tween(cursor, { Position = UDim2.fromScale(targetX, 0.5) }, transition)
+        end)
+        bind(strength.Activated, function()
+            full = not full
+            strength.Text = full and "Recoil: FULL" or "Recoil: HALF"
+        end)
+        bind(shot.Activated, function()
+            cursor.Position = UDim2.new(targetX, 0, 0.5, full and -32 or -16)
+            tween(cursor, { Position = UDim2.fromScale(targetX, 0.5) }, recovery)
+        end)
     end
 
     local paintSpeeds
