@@ -7,9 +7,10 @@
 -- when text changes) and attribute-based roles. Settings persist via
 -- getgenv().NEWTJ_CONFIG across re-executes.
 -- Menu: war-game tabbed window — COMBAT (ESP + aim assist), MOVE (speed
--- slider + presets), FPS (scan + optimizer), SYS (setting profiles) — with
--- floating quick toggles (Target lock / Hitbox, draggable, tap to switch),
--- drag, minimize and UNLOAD always visible at the bottom.
+-- slider + presets), FPS (scan + optimizer), SYS (profiles + float option) —
+-- with floating quick toggles 🎯 Target lock / 📦 Hitbox / 🔒 drag lock,
+-- draggable positions (persisted), tap to switch, drag, minimize and
+-- UNLOAD always visible at the bottom.
 -- Hitbox draws a client-side visual box over each target's damage volume
 -- (visual overlay only, same idea as a hitbox debug visualizer).
 -- FPS optimizer: Lighting + effect reduction presets (Max / Balanced / Off)
@@ -37,7 +38,7 @@ local UNLOAD_COLOR = Color3.fromRGB(177, 53, 72)
 local STROKE_COLOR = Color3.fromRGB(66, 74, 92)
 local MUTED_COLOR = Color3.fromRGB(167, 179, 198)
 
-local PANEL_W, HEADER_H, ROW_H = 204, 30, 36
+local PANEL_W, HEADER_H, ROW_H = 220, 30, 36
 local SPEED_VALUES = { 16, 50, 100 }
 local SLIDER_MIN, SLIDER_MAX = 16, 150
 
@@ -54,7 +55,8 @@ env.NEWTJ_AURA_STOP = nil
 
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
     teamcheck = false, hitbox = false, aim = false, fire = false,
-    speed = false, walkSpeed = 50, fpsLevel = 0 }
+    speed = false, walkSpeed = 50, fpsLevel = 0,
+    floaters = true, floatLock = false }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
 local tracers = {}
@@ -68,6 +70,7 @@ local function saveConfig()
         box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
         hitbox = state.hitbox, aim = state.aim, fire = state.fire,
         speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
+        floaters = state.floaters, floatLock = state.floatLock,
     }
 end
 local function loadConfig()
@@ -869,6 +872,7 @@ local function buildMenu()
     end
 
     local paintSpeeds
+    local applyFloatersVisible
     local function addToggle(order, label, key, parent)
         local btn, scale = makeButton(key, order, nil, parent)
         local function paint(instant)
@@ -894,6 +898,8 @@ local function buildMenu()
             if key == "speed" then
                 pcall(applyWalkSpeed)
                 if paintSpeeds then paintSpeeds() end
+            elseif key == "floaters" then
+                if applyFloatersVisible then applyFloatersVisible() end
             end
             task.spawn(function() pcall(refresh) end)
         end)
@@ -1126,9 +1132,12 @@ local function buildMenu()
         local p = btn.Position
         env.NEWTJ_FLOATERS[key] = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset }
     end
+    -- each floater has its own symbol so it reads at a glance:
+    -- 🎯 target lock, 📦 hitbox, 🔒 lock = stop the buttons from being dragged
     local FLOATER_DEFS = {
-        { key = "aim", label = "TL", y = -66 },
-        { key = "hitbox", label = "HB", y = -10 },
+        { key = "aim", label = "🎯", y = -66 },
+        { key = "hitbox", label = "📦", y = -10 },
+        { key = "floatLock", label = "🔒", y = 46 },
     }
     for _, def in ipairs(FLOATER_DEFS) do
         local btn = make("TextButton", {
@@ -1140,7 +1149,7 @@ local function buildMenu()
             BackgroundTransparency = 0.5,
             BorderSizePixel = 0,
             Font = Enum.Font.GothamBold,
-            TextSize = 13,
+            TextSize = 16,
             TextColor3 = MUTED_COLOR,
             Text = def.label,
         }, gui)
@@ -1162,6 +1171,7 @@ local function buildMenu()
             if not dragging then return end
             if input.UserInputType ~= Enum.UserInputType.MouseMovement
                 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+            if state.floatLock then return end
             local cam = workspace.CurrentCamera
             local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
             local d = input.Position - dragStart
@@ -1189,7 +1199,13 @@ local function buildMenu()
             task.spawn(function() pcall(refresh) end)
         end)
     end
+    applyFloatersVisible = function()
+        for _, btn in pairs(floaters) do
+            btn.Visible = state.floaters ~= false
+        end
+    end
     paintFloaters()
+    applyFloatersVisible()
 
     -- SYS tab: three setting profiles — SAVE writes the current setup into a
 -- slot, LOAD restores it (speed, FPS preset and every toggle repaint live)
@@ -1309,6 +1325,7 @@ local function buildMenu()
         end)
     end
     paintProfiles()
+    togglePaints.floaters = addToggle(4, "Float buttons", "floaters", sysPg)
 
     -- minimize
     bind(minBtn.Activated, function()
