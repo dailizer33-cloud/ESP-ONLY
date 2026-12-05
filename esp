@@ -73,14 +73,16 @@ local function saveConfig()
         hitbox = state.hitbox, aim = state.aim, fire = state.fire,
         speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
         followAim = state.followAim, aimFov = state.aimFov,
-        floaters = state.floaters, floatLock = state.floatLock,
+        floatLock = state.floatLock,
     }
 end
 local function loadConfig()
     local cfg = env.NEWTJ_CONFIG
     if type(cfg) ~= "table" then return end
     for key in pairs(state) do
-        if cfg[key] ~= nil then state[key] = cfg[key] end
+        -- floaters are session-only: never restored, the floating buttons
+        -- only appear when opened from the main window each run
+        if key ~= "floaters" and cfg[key] ~= nil then state[key] = cfg[key] end
     end
 end
 local liveTweens = setmetatable({}, { __mode = "k" })
