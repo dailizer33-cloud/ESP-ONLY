@@ -6,8 +6,10 @@
 -- Name tags show DisplayName, optional distance (toggleable, GUI updates only
 -- when text changes) and attribute-based roles. Settings persist via
 -- getgenv().NEWTJ_CONFIG across re-executes.
--- Menu: draggable window with Aura / Name / Box / Tracer / Team check toggles,
--- speed slider + quick presets (16 / 50 / 100), minimize and UNLOAD.
+-- Menu: draggable window with Aura / Name / Box / Tracer / Team check / Hitbox
+-- toggles, speed slider + quick presets (16 / 50 / 100), minimize and UNLOAD.
+-- Hitbox draws a client-side visual box over each target's damage volume
+-- (visual overlay only, same idea as a hitbox debug visualizer).
 -- Re-executing first cleans up the previous run (connections, menu, auras).
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -16,7 +18,8 @@ local RunService = game:GetService("RunService")
 local LP = Players.LocalPlayer
 if not LP then return end
 
-local AURA, TAG, MENU, BOX = "NEWTJ_Aura", "NEWTJ_Name", "NEWTJ_ESP_Menu", "NEWTJ_Box"
+local AURA, TAG, MENU, BOX, HITBOX =
+    "NEWTJ_Aura", "NEWTJ_Name", "NEWTJ_ESP_Menu", "NEWTJ_Box", "NEWTJ_Hitbox"
 local OLD_AURA, OLD_TAG = "NEWTJ_MM2_Highlight", "NEWTJ_MM2_TeamTag"
 
 local ALLY_COLOR = Color3.fromRGB(70, 170, 255)
@@ -45,7 +48,7 @@ if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 env.NEWTJ_AURA_STOP = nil
 
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
-    teamcheck = false, speed = false, walkSpeed = 50 }
+    teamcheck = false, hitbox = false, speed = false, walkSpeed = 50 }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
 local tracers = {}
@@ -57,7 +60,7 @@ local function saveConfig()
     env.NEWTJ_CONFIG = {
         aura = state.aura, name = state.name, dist = state.dist,
         box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
-        speed = state.speed, walkSpeed = state.walkSpeed,
+        hitbox = state.hitbox, speed = state.speed, walkSpeed = state.walkSpeed,
     }
 end
 local function loadConfig()
@@ -133,7 +136,8 @@ end
 local function strip(char)
     if not char then return end
     for _, child in ipairs(char:GetChildren()) do
-        if child.Name == AURA or child.Name == OLD_AURA or child.Name == BOX then child:Destroy() end
+        if child.Name == AURA or child.Name == OLD_AURA or child.Name == BOX
+            or child.Name == HITBOX then child:Destroy() end
     end
     local head = char:FindFirstChild("Head")
     if head then
@@ -174,6 +178,7 @@ local function applyModel(char, targetName, team, target)
 
     local aura = char:FindFirstChild(AURA)
     local box = char:FindFirstChild(BOX)
+    local hit = char:FindFirstChild(HITBOX)
     local head = char:FindFirstChild("Head")
     local tag = head and head:FindFirstChild(TAG) or nil
 
@@ -181,6 +186,7 @@ local function applyModel(char, targetName, team, target)
     if state.teamcheck and team ~= nil and team == LP.Team then
         if aura then aura:Destroy() end
         if box then box:Destroy() end
+        if hit then hit:Destroy() end
         if tag then tag:Destroy() end
         return
     end
@@ -228,6 +234,33 @@ local function applyModel(char, targetName, team, target)
         end
     elseif box then
         box:Destroy()
+    end
+
+    -- hitbox viewer: a clean client-side box over the target's damage volume
+    if state.hitbox then
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso")
+            or char:FindFirstChild("Torso") or char:FindFirstChild("Head") or char.PrimaryPart
+        if root then
+            if hit and hit.Adornee ~= root then
+                hit:Destroy()
+                hit = nil
+            end
+            if not hit then
+                hit = Instance.new("BoxHandleAdornment")
+                hit.Name = HITBOX
+                hit.Adornee = root
+                hit.AlwaysOnTop = true
+                hit.ZIndex = 0
+                hit.Size = Vector3.new(4, 6, 2)
+                hit.Transparency = 0.75
+                hit.Parent = char
+            end
+            hit.Color3 = color
+        elseif hit then
+            hit:Destroy()
+        end
+    elseif hit then
+        hit:Destroy()
     end
 
     if not head then return end
@@ -578,11 +611,12 @@ local function buildMenu()
     addToggle(4, "Box", "box")
     addToggle(5, "Tracer", "tracer")
     addToggle(6, "Team check", "teamcheck")
-    local speedPaint = addToggle(7, "Walk speed", "speed")
+    addToggle(7, "Hitbox", "hitbox")
+    local speedPaint = addToggle(8, "Walk speed", "speed")
 
     local speeds = make("Frame", {
         Name = "SpeedPresets",
-        LayoutOrder = 8,
+        LayoutOrder = 9,
         Size = UDim2.new(1, 0, 0, 25),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -629,7 +663,7 @@ local function buildMenu()
     -- walk speed slider, live drag updates the value and applies it at once
     local sliderRow = make("Frame", {
         Name = "SpeedSlider",
-        LayoutOrder = 9,
+        LayoutOrder = 10,
         Size = UDim2.new(1, 0, 0, 26),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -702,7 +736,7 @@ local function buildMenu()
         end
     end)
 
-    local unload, unloadScale = makeButton("Unload", 10)
+    local unload, unloadScale = makeButton("Unload", 11)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()

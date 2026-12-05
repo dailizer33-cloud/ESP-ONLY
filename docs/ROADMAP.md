@@ -17,6 +17,7 @@
 ## Phase 2 — ฟีเจอร์ ESP
 - [x] แสดง `DisplayName` (fallback เป็น `Name`) + ระยะห่าง (studs) ในป้ายชื่อ
 - [x] ตัวเลือก ESP เพิ่ม: Box/Chams(Aura)/Tracer/Team Check (ซ่อนเพื่อนร่วมทีม)
+- [x] Hitbox viewer (พอร์ตแนวคิดจาก Client-test `HitboxDebugVisualizer` เป็นกล่อง client-side รอบตัวเป้า — แสดงภาพเท่านั้น ไม่แก้ hitbox จริงของเกม)
 - [ ] ตรวจ role แบบหลายเกม (คลังรูปแบบ weapon ต่อเกม ไม่ล็อก MM2) — มี attribute-based role เบื้องต้น (Role/RoleName/Job) แสดงในป้ายชื่อแล้ว
 - [ ] ปรับสี/ขนาด/ฟอนต์จากเมนูได้
 
