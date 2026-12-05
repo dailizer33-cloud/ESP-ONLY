@@ -10,6 +10,9 @@
 -- toggles, speed slider + quick presets (16 / 50 / 100), minimize and UNLOAD.
 -- Hitbox draws a client-side visual box over each target's damage volume
 -- (visual overlay only, same idea as a hitbox debug visualizer).
+-- FPS optimizer: Lighting + effect reduction presets (Max / Balanced / Off)
+-- and an effect scanner. Reduce-not-delete: every changed property is saved
+-- and restored by UNLOAD or any preset switch.
 -- Re-executing first cleans up the previous run (connections, menu, auras).
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -48,7 +51,7 @@ if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 env.NEWTJ_AURA_STOP = nil
 
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
-    teamcheck = false, hitbox = false, speed = false, walkSpeed = 50 }
+    teamcheck = false, hitbox = false, speed = false, walkSpeed = 50, fpsLevel = 0 }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
 local tracers = {}
@@ -61,6 +64,7 @@ local function saveConfig()
         aura = state.aura, name = state.name, dist = state.dist,
         box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
         hitbox = state.hitbox, speed = state.speed, walkSpeed = state.walkSpeed,
+        fpsLevel = state.fpsLevel,
     }
 end
 local function loadConfig()
@@ -435,11 +439,198 @@ local function refresh()
     pcall(applyWalkSpeed)
 end
 
+-- FPS optimizer: cuts client-side effect cost for war games. Reduce, never
+-- destroy: gameplay info effects (muzzle flash, tracers near you) stay inside
+-- the fight radius, only get thinner with distance and pause beyond it.
+-- Every changed property is captured in fpsSaved and restoreFps() puts the
+-- world back exactly (UNLOAD and any preset switch both restore).
+local fpsSaved, fpsSeen = {}, {}
+local fpsTouched = setmetatable({}, { __mode = "k" })
+local fpsAddedConn
+local FPS_FAR, FPS_OFF = 200, 80
+local POST_EFFECTS = {
+    BloomEffect = true, SunRaysEffect = true, BlurEffect = true,
+    ColorCorrectionEffect = true, DepthOfFieldEffect = true,
+}
+
+local function fpsRemember(inst, prop)
+    local key = tostring(inst) .. "|" .. prop
+    if fpsSeen[key] then return end
+    local ok, value = pcall(function() return inst[prop] end)
+    if not ok then return end
+    fpsSeen[key] = true
+    fpsSaved[#fpsSaved + 1] = { inst, prop, value }
+end
+
+local function restoreFps()
+    for _, entry in ipairs(fpsSaved) do
+        pcall(function() entry[1][entry[2]] = entry[3] end)
+    end
+    fpsSaved = {}
+    fpsSeen = {}
+    fpsTouched = setmetatable({}, { __mode = "k" })
+    if fpsAddedConn then
+        pcall(function() fpsAddedConn:Disconnect() end)
+        fpsAddedConn = nil
+    end
+end
+
+local function lpRootPos()
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    return root and root.Position or nil
+end
+
+local function inCharacter(inst)
+    local model = inst:FindFirstAncestorOfClass("Model")
+    return model ~= nil and model:FindFirstChildOfClass("Humanoid") ~= nil
+end
+
+local function effectDistance(inst)
+    local holder = inst.Parent
+    local pos
+    if holder and holder:IsA("Attachment") then
+        pos = holder.WorldPosition
+    elseif holder and holder:IsA("BasePart") then
+        pos = holder.Position
+    else
+        local model = inst:FindFirstAncestorOfClass("Model")
+        local part = model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart"))
+        pos = part and part.Position or nil
+    end
+    local root = lpRootPos()
+    if not pos or not root then return 0 end
+    return (pos - root).Magnitude
+end
+
+local function reduceEffect(inst)
+    if fpsTouched[inst] then return end
+    local ok = pcall(function()
+        local cls = inst.ClassName
+        if cls == "ParticleEmitter" then
+            local d = effectDistance(inst)
+            if d > FPS_FAR then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            else
+                fpsRemember(inst, "Rate")
+                inst.Rate = inst.Rate * 0.4
+                fpsRemember(inst, "LightEmission")
+                inst.LightEmission = inst.LightEmission * 0.5
+            end
+        elseif cls == "Beam" then
+            local d = effectDistance(inst)
+            if d > FPS_FAR then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            else
+                fpsRemember(inst, "Width0")
+                inst.Width0 = inst.Width0 * 0.5
+                fpsRemember(inst, "Width1")
+                inst.Width1 = inst.Width1 * 0.5
+            end
+        elseif cls == "Trail" then
+            if effectDistance(inst) > FPS_FAR then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            else
+                fpsRemember(inst, "LightEmission")
+                inst.LightEmission = inst.LightEmission * 0.5
+            end
+        elseif cls == "Fire" or cls == "Smoke" then
+            if effectDistance(inst) > FPS_OFF then
+                fpsRemember(inst, "Enabled")
+                inst.Enabled = false
+            end
+        elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
+            if effectDistance(inst) > FPS_OFF then
+                fpsRemember(inst, "Brightness")
+                inst.Brightness = inst.Brightness * 0.5
+                fpsRemember(inst, "Range")
+                inst.Range = inst.Range * 0.5
+            end
+        elseif cls == "Decal" or cls == "Texture" then
+            if effectDistance(inst) > FPS_OFF and not inCharacter(inst) then
+                fpsRemember(inst, "Transparency")
+                inst.Transparency = 1
+            end
+        elseif inst:IsA("BasePart") then
+            local root = lpRootPos()
+            if root then
+                local size = inst.Size
+                if (inst.Position - root).Magnitude > FPS_FAR and not inst.Anchored
+                    and size.X * size.Y * size.Z < 8 and not inCharacter(inst) then
+                    fpsRemember(inst, "Anchored")
+                    inst.Anchored = true
+                    fpsRemember(inst, "Transparency")
+                    inst.Transparency = 1
+                end
+            end
+        end
+        fpsTouched[inst] = true
+    end)
+    return ok
+end
+
+local function applyLightingBoost(level)
+    local light = game:GetService("Lighting")
+    fpsRemember(light, "GlobalShadows")
+    light.GlobalShadows = false
+    for _, d in ipairs(light:GetChildren()) do
+        if POST_EFFECTS[d.ClassName] then
+            fpsRemember(d, "Enabled")
+            d.Enabled = false
+        end
+    end
+    if level >= 2 then
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            fpsRemember(terrain, "Decoration")
+            terrain.Decoration = false
+        end
+    end
+end
+
+local function applyFps()
+    restoreFps()
+    local level = state.fpsLevel
+    if level <= 0 or not alive then return end
+    applyLightingBoost(level)
+    if level < 2 then return end
+    fpsAddedConn = bind(workspace.DescendantAdded, function(d)
+        pcall(reduceEffect, d)
+    end)
+    task.spawn(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if not alive or state.fpsLevel < 2 then return end
+            pcall(reduceEffect, d)
+        end
+    end)
+end
+
+local function fpsScan()
+    local counts = { p = 0, b = 0, l = 0, d = 0 }
+    for _, d in ipairs(workspace:GetDescendants()) do
+        local cls = d.ClassName
+        if cls == "ParticleEmitter" then
+            counts.p = counts.p + 1
+        elseif cls == "Beam" or cls == "Trail" then
+            counts.b = counts.b + 1
+        elseif cls == "PointLight" or cls == "SpotLight" or cls == "SurfaceLight" then
+            counts.l = counts.l + 1
+        elseif cls == "Decal" or cls == "Texture" then
+            counts.d = counts.d + 1
+        end
+    end
+    return counts
+end
+
 local function teardown()
     saveConfig()
     alive = false
     state.speed = false
     releaseWalkSpeed()
+    restoreFps()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     conns = {}
     hooked = {}
@@ -736,7 +927,72 @@ local function buildMenu()
         end
     end)
 
-    local unload, unloadScale = makeButton("Unload", 11)
+    -- FPS scan: one-tap effect census (Particles / Beams+Trails / Lights / Decals)
+    local scanBtn, scanScale = makeButton("FPS scan", 11, 24)
+    scanBtn.BackgroundColor3 = BG_COLOR
+    scanBtn.TextSize = 10
+    scanBtn.Text = "FPS scan — tap to analyze"
+    bind(scanBtn.Activated, function()
+        pop(scanScale)
+        scanBtn.Text = "Scanning..."
+        task.spawn(function()
+            local ok, c = pcall(fpsScan)
+            if ok then
+                scanBtn.Text = string.format("P:%d B:%d L:%d D:%d", c.p, c.b, c.l, c.d)
+            else
+                scanBtn.Text = "Scan failed"
+            end
+        end)
+    end)
+
+    -- FPS presets: Max = everything, Balanced = lighting only, Off = restore all
+    local fpsRow = make("Frame", {
+        Name = "FpsPresets",
+        LayoutOrder = 12,
+        Size = UDim2.new(1, 0, 0, 25),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, body)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, fpsRow)
+    local FPS_PRESETS = { { 2, "Max" }, { 1, "Balanced" }, { 0, "Off" } }
+    local fpsButtons = {}
+    local paintFps = function()
+        for value, btn in pairs(fpsButtons) do
+            local selected = value == state.fpsLevel
+            btn.BackgroundColor3 = selected and ON_COLOR or BG_COLOR
+            btn.TextColor3 = selected and Color3.new(1, 1, 1) or MUTED_COLOR
+        end
+    end
+    for index, preset in ipairs(FPS_PRESETS) do
+        local value, label = preset[1], preset[2]
+        local btn = make("TextButton", {
+            Name = "Fps" .. label,
+            LayoutOrder = index,
+            Size = UDim2.new(1 / #FPS_PRESETS, -2 * (#FPS_PRESETS - 1) / #FPS_PRESETS, 1, 0),
+            AutoButtonColor = false,
+            BackgroundColor3 = BG_COLOR,
+            BorderSizePixel = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextColor3 = MUTED_COLOR,
+            Text = label,
+        }, fpsRow)
+        make("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+        fpsButtons[value] = btn
+        bind(btn.Activated, function()
+            state.fpsLevel = value
+            saveConfig()
+            pcall(applyFps)
+            paintFps()
+        end)
+    end
+    paintFps()
+
+    local unload, unloadScale = makeButton("Unload", 13)
     unload.BackgroundColor3 = UNLOAD_COLOR
     unload.Text = "UNLOAD"
     bind(unload.Activated, function()
@@ -806,6 +1062,9 @@ end)
 bind(RunService.RenderStepped, function()
     if alive and state.speed then pcall(applyWalkSpeed) end
 end)
+
+-- re-apply the saved FPS preset after a re-execute
+if state.fpsLevel and state.fpsLevel > 0 then pcall(applyFps) end
 
 -- tracer drawing loop: bottom-center of the screen to each target's head
 bind(RunService.RenderStepped, function()

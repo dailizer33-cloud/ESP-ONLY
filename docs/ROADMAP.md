@@ -25,7 +25,7 @@
 - [x] บันทึก/โหลดการตั้งค่าผ่าน `getgenv().NEWTJ_CONFIG` (อยู่ทรงข้าม execute)
 - [ ] Keybind เปิด/ปิดเมนูและ toggle แต่ละฟีเจอร์
 - [ ] ธีมสีเมนูเลือกได้ + ปุ่ม preset (Max FPS / Balanced / Max Quality)
-- [ ] ตัวเลือก FPS Boost แบบเลือกรายการ (เช่น ปิดเฉพาะ particle แต่เก็บเงา)
+- [x] ตัวเลือก FPS Boost แบบเลือกรายการ (เช่น ปิดเฉพาะ particle แต่เก็บเงา) — ทำแล้ว: preset Max/Balanced/Off + ปุ่ม FPS scan (นับ Particle/Beam/Light/Decal) ทุกอย่าง reduce-not-delete และ restore ได้ครบ
 
 ## Phase 4 — คุณภาพโค้ดและการเผยแพร่
 - [ ] แยกโมดูลย่อยในไฟล์เดียว (ESP / FPS / UI) ด้วยแบบแผนชัดเจน
