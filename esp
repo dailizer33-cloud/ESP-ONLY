@@ -379,6 +379,9 @@ local function hook(p)
     bind(p.CharacterAppearanceLoaded, function()
         if alive then pcall(apply, p) end
     end)
+    bind(p:GetPropertyChangedSignal("Team"), function()
+        if alive then pcall(apply, p) end
+    end)
     bind(p.CharacterRemoving, function(c) pcall(strip, c) end)
     pcall(strip, p.Character)
     pcall(apply, p)
