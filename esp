@@ -690,11 +690,10 @@ local function aimPathClear(origin, position, model)
     return not hit or hit.Instance:IsDescendantOf(model)
 end
 
-local function aimTargetVisible(model, position, fireOrigin)
+local function aimTargetVisible(model, position)
     if not state.aimWallCheck then return true end
     local cam = workspace.CurrentCamera
     return cam ~= nil and aimPathClear(cam.CFrame.Position, position, model)
-        and aimPathClear(fireOrigin, position, model)
 end
 
 local function aimAngleTo(headPos)
@@ -735,13 +734,12 @@ local function pickAimTarget()
         return nil
     end
     aimRayParams.FilterDescendantsInstances = { char, cam }
-    local fireOrigin = aimFireOrigin(char, root)
 
     local currentPos, currentScore
     if aimTargetAlive(aimCurrent) then
         local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
         local angle = aimAngleTo(head.Position)
-        if (not follow or angle <= fov) and aimTargetVisible(aimCurrent, head.Position, fireOrigin) then
+        if (not follow or angle <= fov) and aimTargetVisible(aimCurrent, head.Position) then
             if not follow then return head.Position end
             currentPos, currentScore = head.Position, angle
         end
@@ -762,7 +760,7 @@ local function pickAimTarget()
         elseif d >= bestDist then
             return
         end
-        if not aimTargetVisible(model, head.Position, fireOrigin) then return end
+        if not aimTargetVisible(model, head.Position) then return end
         best, bestAngle, bestDist = model, angle, d
     end
     for _, p in ipairs(Players:GetPlayers()) do
@@ -829,8 +827,12 @@ local function stepAim(dt)
             local pos, onScreen = cam:WorldToViewportPoint(headPos)
             local char = LP.Character
             local root = char and char:FindFirstChild("HumanoidRootPart")
+            -- Camera visibility permits tracking over cover. Firing also needs
+            -- a clear path from the equipped weapon or the player fallback.
             if onScreen and pos.Z > 0 and root
-                and aimTargetVisible(aimCurrent, headPos, aimFireOrigin(char, root)) then
+                and aimTargetVisible(aimCurrent, headPos)
+                and (not state.aimWallCheck
+                    or aimPathClear(aimFireOrigin(char, root), headPos, aimCurrent)) then
                 aimLastFire = now
                 pcall(function()
                     VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
