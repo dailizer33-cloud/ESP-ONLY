@@ -7,7 +7,7 @@
 -- when text changes) and attribute-based roles. Settings persist via
 -- getgenv().NEWTJ_CONFIG across re-executes.
 -- Menu: war-game tabbed window — ESP (auras, tags, boxes), AIM (target
--- lock + follow aim + FOV cone), MOVE (speed slider + presets), FPS (scan
+-- lock + follow aim + FOV cone + obstacle check), MOVE (speed slider + presets), FPS (scan
 -- + optimizer), SYS (profiles + float option) —
 -- with floating quick toggles 🎯 Target lock / 📦 Hitbox / 🔒 drag lock,
 -- draggable positions (persisted), tap to switch, drag, minimize and
@@ -57,7 +57,7 @@ env.NEWTJ_AURA_STOP = nil
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
     teamcheck = false, hitbox = false, aim = false, fire = false,
     speed = false, walkSpeed = 50, fpsLevel = 0,
-    followAim = true, aimFov = 25,
+    followAim = true, aimFov = 25, aimWallCheck = true,
     floatLock = false, floatAim = false, floatHitbox = false, floatPositionLock = false }
 local alive, conns, hooked, gui = true, {}, {}, nil
 local trackedBots = {}
@@ -72,7 +72,7 @@ local function saveConfig()
         box = state.box, tracer = state.tracer, teamcheck = state.teamcheck,
         hitbox = state.hitbox, aim = state.aim, fire = state.fire,
         speed = state.speed, walkSpeed = state.walkSpeed, fpsLevel = state.fpsLevel,
-        followAim = state.followAim, aimFov = state.aimFov,
+        followAim = state.followAim, aimFov = state.aimFov, aimWallCheck = state.aimWallCheck,
         floatLock = state.floatLock,
         floatAim = state.floatAim, floatHitbox = state.floatHitbox,
         floatPositionLock = state.floatPositionLock,
@@ -656,6 +656,46 @@ local MOUSE_OK = UIS.MouseEnabled
 -- that is shooting you. Hysteresis: the current lock only yields when another
 -- target is clearly more centered (half its angle), preventing flicker.
 local aimCurrent = nil
+local AIM_SWITCH_MIN, AIM_TURN_RATE = 0.20, math.rad(300)
+local aimLastTarget, aimTurnRotation, aimTurnAt, aimTurnDuration = nil, nil, nil, nil
+local aimCamera = nil
+
+local function resetAimTurn()
+    aimLastTarget, aimTurnRotation, aimTurnAt, aimTurnDuration = nil, nil, nil, nil
+    aimCamera = nil
+end
+
+local aimRayParams = RaycastParams.new()
+aimRayParams.FilterType = Enum.RaycastFilterType.Exclude
+aimRayParams.IgnoreWater = false
+
+-- Use the equipped tool's muzzle when available, then its handle or the player.
+local function aimFireOrigin(char, root)
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then
+        local muzzle = tool:FindFirstChild("Muzzle", true)
+        if muzzle and muzzle:IsA("Attachment") then return muzzle.WorldPosition end
+        if muzzle and muzzle:IsA("BasePart") then return muzzle.Position end
+        local handle = tool:FindFirstChild("Handle")
+        if handle and handle:IsA("BasePart") then return handle.Position end
+    end
+    local head = char:FindFirstChild("Head")
+    return head and head:IsA("BasePart") and head.Position or root.Position
+end
+
+local function aimPathClear(origin, position, model)
+    local direction = position - origin
+    if direction.Magnitude < 0.001 then return false end
+    local hit = workspace:Raycast(origin, direction, aimRayParams)
+    return not hit or hit.Instance:IsDescendantOf(model)
+end
+
+local function aimTargetVisible(model, position, fireOrigin)
+    if not state.aimWallCheck then return true end
+    local cam = workspace.CurrentCamera
+    return cam ~= nil and aimPathClear(cam.CFrame.Position, position, model)
+        and aimPathClear(fireOrigin, position, model)
+end
 
 local function aimAngleTo(headPos)
     local cam = workspace.CurrentCamera
@@ -680,55 +720,56 @@ local function aimTargetAlive(model)
     end)
     if ok and dead then return false end
     local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
-    return head ~= nil
+    return head ~= nil and head:IsA("BasePart")
 end
 
 local function pickAimTarget()
     local follow = state.followAim
     local fov = state.aimFov or 25
-
-    if aimTargetAlive(aimCurrent) and not follow then
-        local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
-        if head then return head.Position end
-    end
-
-    local currentPos, currentScore
-    if follow and aimTargetAlive(aimCurrent) then
-        local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
-        if head then
-            local angle = aimAngleTo(head.Position)
-            if angle <= fov then
-                currentPos, currentScore = head.Position, angle
-            end
-        end
-    end
-
+    local cam = workspace.CurrentCamera
     local char = LP.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return nil end
-    local best, bestDist, bestAngle = nil, math.huge, math.huge
-    local function consider(model, team)
-        if not model or not model.Parent then return end
-        if state.teamcheck and team ~= nil and team == LP.Team then return end
-        local hum = model:FindFirstChildOfClass("Humanoid")
-        local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
-        if not hum or hum.Health <= 0 or not head then return end
-        local d = (head.Position - root.Position).Magnitude
-        if follow then
-            local angle = aimAngleTo(head.Position)
-            if angle > fov then return end
-            if angle < bestAngle then
-                best, bestAngle, bestDist = model, angle, d
-            end
-        elseif d < bestDist then
-            best, bestDist = model, d
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not cam or not root or not hum or hum.Health <= 0 then
+        aimCurrent = nil
+        return nil
+    end
+    aimRayParams.FilterDescendantsInstances = { char, cam }
+    local fireOrigin = aimFireOrigin(char, root)
+
+    local currentPos, currentScore
+    if aimTargetAlive(aimCurrent) then
+        local head = aimCurrent:FindFirstChild("Head") or aimCurrent:FindFirstChild("HumanoidRootPart")
+        local angle = aimAngleTo(head.Position)
+        if (not follow or angle <= fov) and aimTargetVisible(aimCurrent, head.Position, fireOrigin) then
+            if not follow then return head.Position end
+            currentPos, currentScore = head.Position, angle
         end
     end
+
+    local best, bestDist, bestAngle = nil, math.huge, math.huge
+    if currentScore then
+        best, bestAngle = aimCurrent, currentScore
+        bestDist = (currentPos - root.Position).Magnitude
+    end
+    local function consider(model)
+        if model == aimCurrent or not aimTargetAlive(model) then return end
+        local head = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+        local d = (head.Position - root.Position).Magnitude
+        local angle = aimAngleTo(head.Position)
+        if follow then
+            if angle > fov or angle >= bestAngle then return end
+        elseif d >= bestDist then
+            return
+        end
+        if not aimTargetVisible(model, head.Position, fireOrigin) then return end
+        best, bestAngle, bestDist = model, angle, d
+    end
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then consider(p.Character, p.Team) end
+        if p ~= LP then consider(p.Character) end
     end
     for model in pairs(trackedBots) do
-        consider(model, teamOfBot(model))
+        consider(model)
     end
 
     if follow then
@@ -743,9 +784,71 @@ local function pickAimTarget()
     return head and head.Position or nil
 end
 
+-- Frame-rate-independent aiming. A newly acquired target uses a short ease-in-out
+-- turn instead of an immediate fixed-per-frame Lerp; its endpoint follows the
+-- moving target while the camera's position continues to follow the player.
+local function stepAim(dt)
+    local headPos = pickAimTarget()
+    local cam = workspace.CurrentCamera
+    if not headPos or not cam then
+        resetAimTurn()
+        return
+    end
+    if (headPos - cam.CFrame.Position).Magnitude < 0.001 then
+        resetAimTurn()
+        return
+    end
+    local now = os.clock()
+    if state.aim then
+        local goal = CFrame.lookAt(cam.CFrame.Position, headPos)
+        if aimLastTarget ~= aimCurrent or aimCamera ~= cam or not aimTurnRotation then
+            aimCamera = cam
+            aimTurnRotation = cam.CFrame - cam.CFrame.Position
+            aimTurnAt = now
+            aimTurnDuration = math.clamp(math.rad(aimAngleTo(headPos)) / AIM_TURN_RATE,
+                AIM_SWITCH_MIN, 0.8)
+        end
+        local progress = (now - aimTurnAt) / aimTurnDuration
+        if progress < 1 then
+            local eased = progress * progress * (3 - 2 * progress)
+            local from = CFrame.new(cam.CFrame.Position) * aimTurnRotation
+            cam.CFrame = from:Lerp(goal, eased)
+        else
+            -- Once the switch completes, retain a gentle, frame-independent follow.
+            local alpha = 1 - math.exp(-12 * math.max(dt, 0))
+            cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+        end
+        aimLastTarget = aimCurrent
+    else
+        resetAimTurn()
+    end
+
+    if state.fire and VIM and MOUSE_OK then
+        local now = os.clock()
+        if now - aimLastFire >= FIRE_COOLDOWN then
+            local pos, onScreen = cam:WorldToViewportPoint(headPos)
+            local char = LP.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if onScreen and pos.Z > 0 and root
+                and aimTargetVisible(aimCurrent, headPos, aimFireOrigin(char, root)) then
+                aimLastFire = now
+                pcall(function()
+                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+                end)
+            end
+        end
+    end
+end
+
 local function teardown()
     saveConfig()
     alive = false
+    state.aim = false
+    state.fire = false
+    aimCurrent = nil
+    resetAimTurn()
+    pcall(function() RunService:UnbindFromRenderStep("NEWTJ_ESP_Aim") end)
     state.speed = false
     releaseWalkSpeed()
     restoreFps()
@@ -969,6 +1072,10 @@ local function buildMenu()
         paint(true)
         bind(btn.Activated, function()
             state[key] = not state[key]
+            if key == "aim" or key == "followAim" or key == "aimWallCheck" then
+                aimCurrent = nil
+                resetAimTurn()
+            end
             saveConfig()
             paint(false)
             pop(scale)
@@ -993,6 +1100,7 @@ local function buildMenu()
     togglePaints.aim = addToggle(1, "Target lock", "aim", aimPg)
     togglePaints.fire = addToggle(2, "Autofire", "fire", aimPg)
     togglePaints.followAim = addToggle(3, "Follow aim", "followAim", aimPg)
+    togglePaints.aimWallCheck = addToggle(4, "Obstacle check", "aimWallCheck", aimPg)
     togglePaints.speed = addToggle(1, "Walk speed", "speed", movePg)
     local speedPaint = togglePaints.speed
 
@@ -1367,7 +1475,7 @@ local function buildMenu()
     local PROFILE_SLOTS = { "P1", "P2", "P3" }
     local PROFILE_KEYS = {
         "aura", "name", "dist", "box", "tracer", "teamcheck", "hitbox",
-        "aim", "fire", "followAim", "aimFov", "speed", "walkSpeed", "fpsLevel",
+        "aim", "fire", "followAim", "aimFov", "aimWallCheck", "speed", "walkSpeed", "fpsLevel",
     }
     local function profileSnapshot()
         local snap = {}
@@ -1377,6 +1485,8 @@ local function buildMenu()
         return snap
     end
     local function applySnapshot(snap)
+        aimCurrent = nil
+        resetAimTurn()
         for _, key in ipairs(PROFILE_KEYS) do
             if snap[key] ~= nil then state[key] = snap[key] end
         end
@@ -1548,32 +1658,24 @@ end)
 -- re-apply the saved FPS preset after a re-execute
 if state.fpsLevel and state.fpsLevel > 0 then pcall(applyFps) end
 
--- aim assist loop: lock the camera onto the nearest valid target's head and,
--- with Autofire on, click at its screen position on the fixed cooldown
-bind(RunService.RenderStepped, function()
-    if not alive or not (state.aim or state.fire) then return end
-    local headPos = pickAimTarget()
-    if not headPos then return end
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    if state.aim then
-        local want = CFrame.lookAt(cam.CFrame.Position, headPos)
-        cam.CFrame = cam.CFrame:Lerp(want, 0.25)
+-- Aim after the default camera update so lower frame rates do not change the
+-- switch easing and an older camera update cannot overwrite our interpolation.
+local function aimRenderStep(dt)
+    if alive and (state.aim or state.fire) then
+        stepAim(dt)
+    else
+        aimCurrent = nil
+        resetAimTurn()
     end
-    if state.fire and VIM and MOUSE_OK then
-        local now = os.clock()
-        if now - aimLastFire >= FIRE_COOLDOWN then
-            local pos = cam:WorldToViewportPoint(headPos)
-            if pos.Z > 0 then
-                aimLastFire = now
-                pcall(function()
-                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-                    VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
-                end)
-            end
-        end
-    end
+end
+local okAimBind = pcall(function()
+    RunService:BindToRenderStep("NEWTJ_ESP_Aim",
+        Enum.RenderPriority.Camera.Value + 1, aimRenderStep)
 end)
+if not okAimBind then
+    local fallback = bind(RunService.RenderStepped, aimRenderStep)
+    if not fallback then warn("[NEWTJ] aim loop could not bind") end
+end
 
 -- tracer drawing loop: bottom-center of the screen to each target's head
 bind(RunService.RenderStepped, function()
