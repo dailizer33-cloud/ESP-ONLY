@@ -653,10 +653,11 @@ local MOUSE_OK = UIS.MouseEnabled
 -- follow-aim: the lock prefers whatever sits closest to the CENTER of the
 -- screen (what you are actually aiming at) inside the FOV cone, so a near
 -- enemy standing behind you can never steal the lock from the distant one
--- that is shooting you. Hysteresis: the current lock only yields when another
--- target is clearly more centered (half its angle), preventing flicker.
+-- that is shooting you. The current lock only yields when another target is
+-- twice as centered and improves the angle by more than three degrees.
 local aimCurrent = nil
-local AIM_SWITCH_MIN, AIM_TURN_RATE = 0.20, math.rad(300)
+local AIM_SWITCH_MIN, AIM_TURN_RATE = 0.12, math.rad(480)
+local AIM_FOLLOW_RATE, AIM_SWITCH_MARGIN = 24, 3
 local aimLastTarget, aimTurnRotation, aimTurnAt, aimTurnDuration = nil, nil, nil, nil
 local aimCamera = nil
 
@@ -771,7 +772,8 @@ local function pickAimTarget()
     end
 
     if follow then
-        if best and currentScore and currentScore <= bestAngle * 2 then
+        if best and currentScore
+            and currentScore <= math.max(bestAngle * 2, bestAngle + AIM_SWITCH_MARGIN) then
             return currentPos
         end
     end
@@ -804,7 +806,7 @@ local function stepAim(dt)
             aimTurnRotation = cam.CFrame - cam.CFrame.Position
             aimTurnAt = now
             aimTurnDuration = math.clamp(math.rad(aimAngleTo(headPos)) / AIM_TURN_RATE,
-                AIM_SWITCH_MIN, 0.8)
+                AIM_SWITCH_MIN, 0.45)
         end
         local progress = (now - aimTurnAt) / aimTurnDuration
         if progress < 1 then
@@ -812,8 +814,8 @@ local function stepAim(dt)
             local from = CFrame.new(cam.CFrame.Position) * aimTurnRotation
             cam.CFrame = from:Lerp(goal, eased)
         else
-            -- Once the switch completes, retain a gentle, frame-independent follow.
-            local alpha = 1 - math.exp(-12 * math.max(dt, 0))
+            -- Follow moving targets with the same response at every frame rate.
+            local alpha = 1 - math.exp(-AIM_FOLLOW_RATE * math.max(dt, 0))
             cam.CFrame = cam.CFrame:Lerp(goal, alpha)
         end
         aimLastTarget = aimCurrent
