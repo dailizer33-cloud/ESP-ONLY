@@ -55,7 +55,7 @@ if type(env.NEWTJ_AURA_STOP) == "function" then pcall(env.NEWTJ_AURA_STOP) end
 env.NEWTJ_AURA_STOP = nil
 
 local state = { aura = true, name = true, dist = true, box = false, tracer = false,
-    teamcheck = false, hitbox = false, aim = false, fire = false,
+    teamcheck = false, hitbox = false, aim = true, fire = false,
     speed = false, walkSpeed = 50, fpsLevel = 0,
     followAim = true, aimFov = 25, aimWallCheck = true,
     floatLock = false, floatAim = false, floatHitbox = false, floatPositionLock = false }
